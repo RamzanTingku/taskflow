@@ -46,9 +46,14 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         value: mailto:admin@taskflow.dev
-      # Optional. Without SMTP, invites are shared by link and email verification/reset are hidden.
-      - key: SMTP_URL
+      # Optional email. Free Render services can't use SMTP ports (25/465/587), so use a
+      # provider's HTTPS API: BREVO_API_KEY (no domain needed) or RESEND_API_KEY (own domain).
+      # Without one, invites are shared by link and email verification/reset are hidden.
+      - key: BREVO_API_KEY
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      # The sender, e.g. "TaskFlow <you@gmail.com>"; must be verified with the provider.
       - key: MAIL_FROM
         sync: false
       # Optional, see docs/google-sign-in.md

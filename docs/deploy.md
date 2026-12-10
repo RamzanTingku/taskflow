@@ -198,7 +198,7 @@ describes two things to create:
 | `CORS_ORIGINS` | `https://example.com` for now (Step 4) |
 | `VAPID_PUBLIC_KEY` | From `deploy/production.local.env` |
 | `VAPID_PRIVATE_KEY` | From `deploy/production.local.env` |
-| `SMTP_URL`, `MAIL_FROM` | Leave empty (email is optional) |
+| `BREVO_API_KEY`, `RESEND_API_KEY`, `MAIL_FROM` | Leave empty (email is optional; see [extras](#optional-extras)) |
 | `GOOGLE_CLIENT_IDS`, `GOOGLE_WEB_CLIENT_ID` | Leave empty (Google sign-in is optional) |
 
    You don't enter the JWT and file-link secrets: `generateValue: true` makes Render create
@@ -382,14 +382,70 @@ redeploys the broken code.
 ### Email (verification, password reset, invite emails)
 
 Without email, invites are shared by copying a link, and email verification and
-reset-by-email are hidden. To switch them on:
+reset-by-email are hidden. With it, TaskFlow sends: a "confirm your email" link after
+sign-up, password-reset links, a notice after a password reset, and invitations.
 
-1. Pick a provider with a free tier, for example **Resend** or **Brevo**, and verify a
-   sending domain or address with them.
-2. Render → Environment:
-   - `SMTP_URL`, e.g. `smtps://resend:<API_KEY>@smtp.resend.com:465`
-   - `MAIL_FROM`, e.g. `TaskFlow <no-reply@yourdomain.com>`, an address the provider allows
-3. Redeploy. The features appear in the app automatically.
+**Why not plain SMTP?** Render's free plan blocks the usual email ports (25, 465 and 587)
+to stop spam, so an `SMTP_URL` would fail there. TaskFlow can instead send through a
+provider's **HTTPS API**, which uses normal web traffic. `SMTP_URL` is still used locally
+(Mailpit) and works on paid Render plans.
+
+| Provider | Setting | Needs your own domain? | Free plan |
+| --- | --- | --- | --- |
+| **Brevo** (recommended without a domain) | `BREVO_API_KEY` | No: verify one sender address | 300 emails/day |
+| **Resend** | `RESEND_API_KEY` | Yes, to email anyone but yourself | 3,000 emails/month |
+
+If several are set, the API uses Brevo, then Resend, then SMTP.
+
+#### Brevo, step by step
+
+1. **Sign up** at [brevo.com](https://www.brevo.com) on the free plan. Brevo asks a few
+   questions about your company and may review a new account before it can send; that
+   can take a little while.
+2. **Add a sender**: Settings (top-right menu) → **Senders, Domains & Dedicated IPs** →
+   **Senders** → **Add a sender**. Enter a name (`TaskFlow`) and an email address you can
+   read. Brevo emails a code or link to that address: confirm it.
+3. **Create an API key**: Settings → **SMTP & API** → **API Keys** tab → **Generate a new
+   API key**, name it `taskflow-render`. Copy it straight away (it starts with
+   `xkeysib-`); Brevo shows it only once. This is the *API key*, not the SMTP key.
+4. **Allow Render to use the key**: Settings → **Security** → **Authorized IPs**. If
+   blocking unknown IPs is on, turn it off (Render's free plan has no fixed IP address to
+   allow). Otherwise Brevo refuses every email from Render.
+5. **In Render** → `taskflow-api` → **Environment** → **Add Environment Variable**:
+   - `BREVO_API_KEY` = the key from step 3
+   - `MAIL_FROM` = `TaskFlow <the-address-you-verified@example.com>`, exactly the
+     address from step 2
+
+   Save, and redeploy.
+
+#### Resend, if you own a domain
+
+1. Sign up at [resend.com](https://resend.com) → **Domains** → **Add Domain**, and add the
+   DNS records it shows at your domain registrar. Wait until the domain shows *Verified*.
+2. **API Keys** → **Create API Key** (permission *Sending access* is enough). Copy it
+   (starts with `re_`).
+3. In Render: `RESEND_API_KEY` = the key, `MAIL_FROM` = `TaskFlow <no-reply@yourdomain.com>`.
+   Save and redeploy.
+
+#### Check that it works
+
+1. Render → **Logs** right after the deploy. Look for one of:
+   - `Email on via brevo, sending as TaskFlow <…>`: ready.
+   - `Email is configured (brevo) but not working: …`: the reason follows (wrong key,
+     unauthorized IP, account not activated yet).
+2. Open the site. **Sign out** of the demo first (the demo account never sends email),
+   then **Create account** with an address you can read. A "confirm your email" banner
+   appears and the email arrives within a minute. Check spam the first time.
+3. Try **Forgot password?** on the sign-in page with the same address.
+
+If an email doesn't arrive, Render's logs say `Email to … failed (brevo): …` with the
+provider's reason, and Brevo → **Transactional** → **Logs** shows what happened on their
+side.
+
+> **Deliverability.** Sending "from" a Gmail or Outlook address through another service
+> can land in spam, because those providers can't vouch for mail they didn't send. Fine for
+> a demo; for anything real, use your own domain and add the DNS records your provider
+> suggests (SPF, DKIM, DMARC).
 
 ### Google sign-in
 
@@ -441,7 +497,7 @@ build environment), so the app talks to production instead of `localhost`.
 | `NODE_ENV` | `production` | `render.yaml` |
 | `TRUST_PROXY` | `1` | `render.yaml` |
 | `DEMO_SEED_ON_BOOT`, `DEMO_NIGHTLY_RESET` | `true` | `render.yaml` |
-| `SMTP_URL`, `MAIL_FROM` | Optional | You |
+| `BREVO_API_KEY` or `RESEND_API_KEY`, `MAIL_FROM` | Optional, see [Email](#email-verification-password-reset-invite-emails) | You |
 | `GOOGLE_CLIENT_IDS`, `GOOGLE_WEB_CLIENT_ID` | Optional | You |
 
 Render also sets `PORT` and `RENDER_EXTERNAL_URL` itself; the API uses the latter for file
