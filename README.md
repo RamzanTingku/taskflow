@@ -3,7 +3,7 @@
 **A real-time Kanban for small teams, built as a ledger rather than a dashboard.**
 NestJS + PostgreSQL/Prisma + Socket.IO on the back end, with Next.js and Expo clients, in one Turborepo.
 
-> **Live demo:** _coming soon_ ([how it's deployed](docs/deploy.md): Vercel + Render + Neon) · click **Enter the demo**, no sign-up needed. The API runs on a free tier that sleeps when idle, so the first load can take 30–60 s.
+> **Live demo:** [taskflow-ramzan.vercel.app](https://taskflow-ramzan.vercel.app) (choose **Enter the demo**; the free API may take up to a minute to wake) ([how it's deployed](docs/deploy.md): Vercel + Render + Neon) · click **Enter the demo**, no sign-up needed. The API runs on a free tier that sleeps when idle, so the first load can take 30–60 s.
 
 <!-- screenshot / GIF goes here -->
 
