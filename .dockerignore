@@ -1,0 +1,16 @@
+# Keep the build context small and free of secrets.
+**/node_modules
+**/.next
+**/dist
+**/.turbo
+**/.expo
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.claude
+deploy
+coverage
+apps/mobile
+apps/web
