@@ -54,6 +54,24 @@ pnpm dev                                # API :4000 · web :3000
 
 Open http://localhost:3000, choose **Enter the demo**, then open the same board in a second tab and drag a ticket.
 
+## Mobile app (Expo SDK 58)
+
+Same API, same design language, with a mobile interaction model:
+
+- Columns are swipeable pages with a roman-numeral tab strip; the tab counter turns vermillion past the WIP limit.
+- **Long-press a ticket to "dispatch" it** to another column (iOS action sheet, with haptics), the touch stand-in for drag-and-drop.
+- Live updates and presence over the same Socket.IO rooms as the web app.
+- Tokens are kept in the iOS Keychain / Android Keystore (`expo-secure-store`).
+- Push notification when a ticket is assigned to you; tapping it opens the ticket.
+
+```bash
+cp apps/mobile/.env.example apps/mobile/.env   # set EXPO_PUBLIC_API_URL for devices
+pnpm --filter @taskflow/mobile start            # press i / a, or scan the QR in Expo Go
+pnpm --filter @taskflow/mobile web              # the same app in a browser
+```
+
+Push needs a development build and an EAS project (`npx eas-cli@latest init`); Expo Go and simulators skip it gracefully.
+
 ## Repository layout
 
 ```

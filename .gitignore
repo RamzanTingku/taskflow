@@ -8,3 +8,5 @@ dist
 .env.local
 coverage
 next-env.d.ts
+.claude
+.DS_Store

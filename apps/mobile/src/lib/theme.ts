@@ -1,0 +1,34 @@
+/**
+ * Dispatch Ledger, mobile edition. Same tokens as the web app (apps/web/app/globals.css):
+ * warm paper, ink rules, one signal colour, no radii, hard offset shadows.
+ */
+export const C = {
+  paper: "#ece8de",
+  paper2: "#e3ded1",
+  card: "#f7f4ec",
+  ink: "#16140f",
+  ink2: "#4a463c",
+  ink3: "#8b8574",
+  hair: "#c9c2b0",
+  signal: "#e2431c",
+  mark: "#f1dc4a",
+} as const;
+
+export const F = {
+  serif: "InstrumentSerif_400Regular",
+  serifItalic: "InstrumentSerif_400Regular_Italic",
+  mono: "JetBrainsMono_400Regular",
+  monoBold: "JetBrainsMono_700Bold",
+} as const;
+
+export const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+
+export const PRIORITY_EDGE = { LOW: 0, MEDIUM: 3, HIGH: 5, URGENT: 7 } as const;
+
+export const caps = {
+  fontFamily: F.mono,
+  fontSize: 10,
+  letterSpacing: 1,
+  textTransform: "uppercase" as const,
+  color: C.ink,
+};

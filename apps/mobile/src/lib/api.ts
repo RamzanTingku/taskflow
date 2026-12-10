@@ -1,0 +1,81 @@
+import type { AuthTokens, UserDTO } from "@taskflow/shared";
+import { storage } from "./storage";
+
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000";
+const KEY = "taskflow.session";
+
+export interface Session extends AuthTokens {
+  user: UserDTO;
+}
+
+// In-memory copy so synchronous readers (socket auth) don't hit storage.
+let current: Session | null = null;
+const listeners = new Set<(s: Session | null) => void>();
+
+export const session = {
+  async load() {
+    const raw = await storage.get(KEY);
+    current = raw ? (JSON.parse(raw) as Session) : null;
+    return current;
+  },
+  get: () => current,
+  async set(s: Session | null) {
+    current = s;
+    if (s) await storage.set(KEY, JSON.stringify(s));
+    else await storage.remove(KEY);
+    listeners.forEach((l) => l(s));
+  },
+  subscribe(fn: (s: Session | null) => void) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  },
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+let refreshing: Promise<boolean> | null = null;
+function refreshOnce() {
+  refreshing ??= (async () => {
+    const s = current;
+    if (!s) return false;
+    const res = await fetch(`${API_URL}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken: s.refreshToken }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      await session.set(null);
+      return false;
+    }
+    await session.set({ ...s, ...(await res.json()) });
+    return true;
+  })().finally(() => setTimeout(() => (refreshing = null), 0));
+  return refreshing;
+}
+
+/** Typed fetch with one silent token refresh on 401. */
+export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const s = current;
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(s ? { Authorization: `Bearer ${s.accessToken}` } : {}),
+      ...(init.headers as Record<string, string>),
+    },
+  });
+  if (res.status === 401 && retry && s && (await refreshOnce())) return api<T>(path, init, false);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, body.message ?? `HTTP ${res.status}`);
+  }
+  return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
+export const post = <T>(path: string, body?: unknown) =>
+  api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+export const patch = <T>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
