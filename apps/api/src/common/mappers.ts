@@ -2,21 +2,31 @@ import type { TaskDTO, UserDTO } from "@taskflow/shared";
 import type { Task, User } from "@prisma/client";
 
 export function initials(name: string): string {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join("");
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]!.toUpperCase())
+      .join("") || "?"
+  );
 }
 
-export function toUser(u: Pick<User, "id" | "email" | "name">): UserDTO {
-  return { id: u.id, email: u.email, name: u.name, initials: initials(u.name) };
+type UserLike = Pick<User, "id" | "email" | "name"> & { avatarUrl?: string | null };
+export const userSelect = { id: true, email: true, name: true, avatarUrl: true } as const;
+
+export function toUser(u: UserLike): UserDTO {
+  return { id: u.id, email: u.email, name: u.name, initials: initials(u.name), avatarUrl: u.avatarUrl ?? null };
 }
 
-export const taskInclude = { assignee: { select: { id: true, email: true, name: true } } } as const;
+export const taskInclude = {
+  assignee: { select: userSelect },
+  _count: { select: { attachments: true, comments: true } },
+} as const;
 
-export function toTask(t: Task & { assignee: Pick<User, "id" | "email" | "name"> | null }): TaskDTO {
+type TaskWith = Task & { assignee: UserLike | null; _count: { attachments: number; comments: number } };
+
+export function toTask(t: TaskWith): TaskDTO {
   return {
     id: t.id,
     number: t.number,
@@ -28,6 +38,20 @@ export function toTask(t: Task & { assignee: Pick<User, "id" | "email" | "name">
     assignee: t.assignee ? toUser(t.assignee) : null,
     dueDate: t.dueDate?.toISOString() ?? null,
     labels: t.labels,
+    attachmentCount: t._count.attachments,
+    commentCount: t._count.comments,
     updatedAt: t.updatedAt.toISOString(),
   };
+}
+
+export function slugify(s: string): string {
+  return (
+    s
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^\w\s-]/g, "")
+      .trim()
+      .replace(/[\s_-]+/g, "-")
+      .slice(0, 40) || "org"
+  );
 }

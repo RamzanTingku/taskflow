@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "taskflow",
+      "credentials": [{ "accessKey": "taskflow", "secretKey": "taskflow-secret" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

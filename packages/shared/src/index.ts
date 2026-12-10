@@ -1,16 +1,53 @@
 /**
- * @taskflow/shared — the single source of truth for domain types, validation
- * schemas and real-time event names. Imported by the API, web and mobile apps.
+ * @taskflow/shared: domain types, validation schemas, access rules and real-time
+ * event names. Imported by the API, the web app and the mobile app.
+ *
+ * Hierarchy: Organisation → Project → Ticket. People belong to organisations with an
+ * org role; private projects add a per-project member list.
  */
 import { z } from "zod";
 
-/** Workspace roles, ordered from most to least privileged. */
-export const ROLES = ["OWNER", "ADMIN", "MEMBER", "VIEWER"] as const;
-export type Role = (typeof ROLES)[number];
+// ---------- Roles & access ----------
+/** Organisation roles, most to least privileged. */
+export const ORG_ROLES = ["OWNER", "ADMIN", "MEMBER", "VIEWER"] as const;
+export type OrgRole = (typeof ORG_ROLES)[number];
 
-/** Returns true when `role` is at least as privileged as `required`. */
-export function hasRole(role: Role, required: Role): boolean {
-  return ROLES.indexOf(role) <= ROLES.indexOf(required);
+/** Project roles: EDITOR changes tickets, VIEWER reads. */
+export const PROJECT_ROLES = ["EDITOR", "VIEWER"] as const;
+export type ProjectRole = (typeof PROJECT_ROLES)[number];
+
+export const VISIBILITIES = ["ORG", "PRIVATE"] as const;
+export type Visibility = (typeof VISIBILITIES)[number];
+
+export function hasOrgRole(role: OrgRole, required: OrgRole): boolean {
+  return ORG_ROLES.indexOf(role) <= ORG_ROLES.indexOf(required);
+}
+
+/** What a person may do inside one project. */
+export interface ProjectAccess {
+  canView: boolean;
+  canEdit: boolean; // create/move/edit tickets, comment, attach
+  canManage: boolean; // project settings, members, columns, delete
+}
+
+/**
+ * The single access policy, used by the API (enforcement) and the clients (hiding controls).
+ * - Org OWNER/ADMIN: manage every project.
+ * - Org MEMBER: edit ORG-visible projects; private ones only as a project member.
+ * - Org VIEWER: read ORG-visible projects; private ones only as a project member, read-only.
+ * - A project VIEWER membership caps editing for anyone below ADMIN.
+ */
+export function projectAccess(
+  orgRole: OrgRole | null,
+  visibility: Visibility,
+  projectRole: ProjectRole | null,
+): ProjectAccess {
+  const none = { canView: false, canEdit: false, canManage: false };
+  if (!orgRole) return none;
+  if (hasOrgRole(orgRole, "ADMIN")) return { canView: true, canEdit: true, canManage: true };
+  if (visibility === "PRIVATE" && !projectRole) return none;
+  const canEdit = orgRole === "MEMBER" && projectRole !== "VIEWER";
+  return { canView: true, canEdit, canManage: false };
 }
 
 export const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"] as const;
@@ -21,11 +58,12 @@ export const registerSchema = z.object({
   email: z.string().email(),
   name: z.string().min(1).max(80),
   password: z.string().min(8).max(128),
+  /** Optional: create an organisation on sign-up. Skipped when joining by invite. */
+  orgName: z.string().min(1).max(60).optional(),
+  inviteToken: z.string().optional(),
 });
-export const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
-});
+export const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
+export const googleLoginSchema = z.object({ idToken: z.string().min(20), inviteToken: z.string().optional() });
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 
@@ -38,65 +76,98 @@ export interface UserDTO {
   email: string;
   name: string;
   initials: string;
+  avatarUrl: string | null;
 }
+export type AuthResponse = AuthTokens & { user: UserDTO };
 
-// ---------- Workspaces & boards ----------
-export interface WorkspaceDTO {
+// ---------- Organisations ----------
+export interface OrgDTO {
   id: string;
   name: string;
-  key: string; // short code used as ticket prefix, e.g. "TF"
-  role: Role;
+  slug: string;
+  role: OrgRole;
+  memberCount: number;
 }
 export interface MemberDTO {
   user: UserDTO;
-  role: Role;
+  role: OrgRole;
 }
-export const createWorkspaceSchema = z.object({
-  name: z.string().min(1).max(60),
-  key: z.string().regex(/^[A-Z]{2,5}$/, "2–5 uppercase letters"),
-});
+export interface InviteDTO {
+  id: string;
+  email: string;
+  role: OrgRole;
+  createdAt: string;
+  expiresAt: string;
+  invitedBy: string;
+  /** Returned only to admins, so the link can be shared by hand when email is off. */
+  link?: string;
+}
+export const createOrgSchema = z.object({ name: z.string().min(1).max(60) });
 export const inviteSchema = z.object({
   email: z.string().email(),
-  role: z.enum(ROLES).exclude(["OWNER"]),
+  role: z.enum(ORG_ROLES).exclude(["OWNER"]).default("MEMBER"),
 });
+export const updateMemberSchema = z.object({ role: z.enum(ORG_ROLES) });
 
-export interface BoardSummaryDTO {
+// ---------- Projects ----------
+export interface ProjectSummaryDTO {
   id: string;
+  orgId: string;
   name: string;
-  workspaceId: string;
+  key: string; // ticket prefix, e.g. "ATL"
+  color: string;
+  visibility: Visibility;
   taskCount: number;
   doneCount: number;
+  access: ProjectAccess;
 }
-export const createBoardSchema = z.object({ name: z.string().min(1).max(60) });
-
 export interface ColumnDTO {
   id: string;
   name: string;
   position: number;
   wipLimit: number | null;
 }
+export interface ProjectMemberDTO {
+  user: UserDTO;
+  orgRole: OrgRole;
+  projectRole: ProjectRole | null;
+}
 export interface TaskDTO {
   id: string;
-  number: number; // per-workspace sequence → "TF-42"
+  number: number;
   title: string;
   description: string;
   priority: Priority;
-  position: number; // fractional ordering within a column
+  position: number;
   columnId: string;
   assignee: UserDTO | null;
   dueDate: string | null;
   labels: string[];
+  attachmentCount: number;
+  commentCount: number;
   updatedAt: string;
 }
-export interface BoardDTO {
-  id: string;
-  name: string;
-  workspace: WorkspaceDTO;
+export interface ProjectDTO extends Omit<ProjectSummaryDTO, "taskCount" | "doneCount"> {
+  org: { id: string; name: string; role: OrgRole };
   columns: ColumnDTO[];
   tasks: TaskDTO[];
-  members: MemberDTO[];
+  /** People who can see the project, i.e. who tickets can be assigned to. */
+  members: ProjectMemberDTO[];
 }
+export const createProjectSchema = z.object({
+  name: z.string().min(1).max(60),
+  key: z.string().regex(/^[A-Z]{2,5}$/, "2–5 uppercase letters"),
+  visibility: z.enum(VISIBILITIES).default("ORG"),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+});
+export const updateProjectSchema = createProjectSchema.partial();
+export const setProjectMemberSchema = z.object({ userId: z.string(), role: z.enum(PROJECT_ROLES).nullable() });
+export const createColumnSchema = z.object({
+  name: z.string().min(1).max(40),
+  wipLimit: z.number().int().positive().nullable().optional(),
+});
 
+// ---------- Tickets ----------
 export const createTaskSchema = z.object({
   columnId: z.string(),
   title: z.string().min(1).max(200),
@@ -109,45 +180,100 @@ export const createTaskSchema = z.object({
 export const updateTaskSchema = createTaskSchema.partial().omit({ columnId: true });
 export const moveTaskSchema = z.object({
   columnId: z.string(),
-  /** Id of the task the moved task should sit directly after, or null for top of column. */
+  /** The task the moved task should sit directly after, or null for the top of the column. */
   afterTaskId: z.string().nullable(),
 });
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 export type MoveTaskInput = z.infer<typeof moveTaskSchema>;
 
-export const createColumnSchema = z.object({
-  name: z.string().min(1).max(40),
-  wipLimit: z.number().int().positive().nullable().optional(),
-});
+// ---------- Comments & attachments ----------
+export interface CommentDTO {
+  id: string;
+  taskId: string;
+  author: UserDTO;
+  body: string;
+  createdAt: string;
+}
+export const createCommentSchema = z.object({ body: z.string().min(1).max(4000) });
+
+export interface AttachmentDTO {
+  id: string;
+  taskId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  isImage: boolean;
+  /** Short-lived signed URL. */
+  url: string;
+  uploadedBy: UserDTO;
+  createdAt: string;
+}
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+
+export interface TaskDetailDTO extends TaskDTO {
+  comments: CommentDTO[];
+  attachments: AttachmentDTO[];
+}
+
+// ---------- Notifications ----------
+export const NOTIFICATION_TYPES = ["ASSIGNED", "MENTIONED", "COMMENTED", "MOVED", "INVITED", "ATTACHED"] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+export interface NotificationDTO {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  actor: UserDTO | null;
+  /** Where tapping it should go. */
+  projectId: string | null;
+  taskId: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
 
 // ---------- Real-time ----------
-/** Socket.IO event names. Clients join `board:<id>` rooms. */
+/** Socket.IO events. Clients join `project:<id>` rooms; each user is also in `user:<id>`. */
 export const WS = {
-  JOIN_BOARD: "board:join",
-  LEAVE_BOARD: "board:leave",
+  JOIN_PROJECT: "project:join",
+  LEAVE_PROJECT: "project:leave",
+  PRESENCE: "project:presence",
   TASK_CREATED: "task:created",
   TASK_UPDATED: "task:updated",
   TASK_MOVED: "task:moved",
   TASK_DELETED: "task:deleted",
+  COMMENT_CREATED: "comment:created",
+  ATTACHMENT_CREATED: "attachment:created",
+  ATTACHMENT_DELETED: "attachment:deleted",
   COLUMN_CREATED: "column:created",
-  PRESENCE: "board:presence",
+  NOTIFICATION: "notification",
+  ACCESS_CHANGED: "access:changed",
 } as const;
 
 export interface PresenceDTO {
-  boardId: string;
+  projectId: string;
   users: UserDTO[];
 }
 
-/** Formats a ticket reference such as "TF-042". */
+// ---------- Helpers ----------
 export function ticketRef(key: string, n: number): string {
   return `${key}-${String(n).padStart(3, "0")}`;
 }
 
-/** Position between two neighbours for fractional ordering. */
 export function positionBetween(before: number | null, after: number | null): number {
   if (before === null && after === null) return 1024;
   if (before === null) return after! / 2;
   if (after === null) return before + 1024;
   return (before + after) / 2;
+}
+
+/** Finds @mentions by first name or initials, e.g. "@nadia" or "@NR". */
+export function extractMentions(body: string): string[] {
+  return [...body.matchAll(/(^|\s)@([\p{L}\d._-]{2,40})/gu)].map((m) => m[2]!.toLowerCase());
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }

@@ -1,13 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
-import {
-  ConnectedSocket,
-  MessageBody,
-  OnGatewayInit,
-  SubscribeMessage,
-  WebSocketGateway,
-  WebSocketServer,
-} from "@nestjs/websockets";
+import { ConnectedSocket, MessageBody, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from "@nestjs/websockets";
 import { WS, type UserDTO } from "@taskflow/shared";
 import type { Server, Socket } from "socket.io";
 import { AccessService } from "../common/access.service";
@@ -15,29 +8,25 @@ import { toUser } from "../common/mappers";
 import { PrismaService } from "../prisma/prisma.service";
 
 type AuthedSocket = Socket & { data: { user?: UserDTO } };
-const room = (boardId: string) => `board:${boardId}`;
+const projectRoom = (id: string) => `project:${id}`;
+const userRoom = (id: string) => `user:${id}`;
 
 /**
- * Real-time board updates. Clients authenticate with their access token in the
- * handshake, then join one room per open board. REST handlers broadcast through
- * `toBoard()`, so mutations from any client (web, mobile, curl) reach everyone.
+ * Real-time layer. Each socket joins `user:<id>` (notifications, access changes) and
+ * one `project:<id>` room per open project. REST handlers broadcast through `toProject()`
+ * and `toUser()`, so changes from any client reach everyone. With the Redis adapter this
+ * works across several API instances.
  */
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
 export class RealtimeGateway implements OnGatewayInit {
   @WebSocketServer() server!: Server;
   private readonly log = new Logger(RealtimeGateway.name);
 
-  constructor(
-    private readonly jwt: JwtService,
-    private readonly prisma: PrismaService,
-    private readonly access: AccessService,
-  ) {}
+  constructor(private readonly jwt: JwtService, private readonly prisma: PrismaService, private readonly access: AccessService) {}
 
   /**
-   * Authenticate in handshake middleware rather than after connecting: a bad or expired
-   * token then surfaces on the client as `connect_error: unauthorized`, which the client
-   * answers by refreshing its token and reconnecting. (A server-side disconnect after
-   * connecting would stop socket.io-client from ever retrying.)
+   * Authenticate in handshake middleware: a bad or expired token surfaces on the client as
+   * `connect_error: unauthorized`, which it answers by refreshing and reconnecting.
    */
   afterInit(server: Server) {
     server.use(async (socket: AuthedSocket, next) => {
@@ -46,10 +35,11 @@ export class RealtimeGateway implements OnGatewayInit {
         const payload = this.jwt.verify<{ sub: string }>(token ?? "", { secret: process.env.JWT_ACCESS_SECRET });
         const user = await this.prisma.user.findUniqueOrThrow({ where: { id: payload.sub } });
         socket.data.user = toUser(user);
+        await socket.join(userRoom(user.id));
         // Rooms are already empty in "disconnect", so capture them while leaving.
         socket.on("disconnecting", () => {
-          const boards = [...socket.rooms].filter((r) => r.startsWith("board:")).map((r) => r.slice(6));
-          setTimeout(() => boards.forEach((b) => void this.broadcastPresence(b)), 0);
+          const ids = [...socket.rooms].filter((r) => r.startsWith("project:")).map((r) => r.slice(8));
+          setTimeout(() => ids.forEach((id) => void this.broadcastPresence(id)), 0);
         });
         next();
       } catch {
@@ -58,36 +48,44 @@ export class RealtimeGateway implements OnGatewayInit {
     });
   }
 
-  @SubscribeMessage(WS.JOIN_BOARD)
-  async join(@ConnectedSocket() socket: AuthedSocket, @MessageBody() boardId: string) {
+  @SubscribeMessage(WS.JOIN_PROJECT)
+  async join(@ConnectedSocket() socket: AuthedSocket, @MessageBody() projectId: string) {
     const user = socket.data.user;
-    if (!user) return { ok: false };
-    try {
-      await this.access.requireBoardRole(user.id, boardId, "VIEWER");
-    } catch {
-      return { ok: false };
-    }
-    await socket.join(room(boardId));
-    await this.broadcastPresence(boardId);
+    if (!user || !(await this.access.project(user.id, projectId))) return { ok: false };
+    await socket.join(projectRoom(projectId));
+    await this.broadcastPresence(projectId);
     return { ok: true };
   }
 
-  @SubscribeMessage(WS.LEAVE_BOARD)
-  async leave(@ConnectedSocket() socket: AuthedSocket, @MessageBody() boardId: string) {
-    await socket.leave(room(boardId));
-    await this.broadcastPresence(boardId);
+  @SubscribeMessage(WS.LEAVE_PROJECT)
+  async leave(@ConnectedSocket() socket: AuthedSocket, @MessageBody() projectId: string) {
+    await socket.leave(projectRoom(projectId));
+    await this.broadcastPresence(projectId);
   }
 
-  toBoard(boardId: string, event: string, payload: unknown) {
-    this.server?.to(room(boardId)).emit(event, payload);
+  toProject(projectId: string, event: string, payload: unknown) {
+    this.server?.to(projectRoom(projectId)).emit(event, payload);
   }
 
-  private async broadcastPresence(boardId: string) {
-    // fetchSockets() works across instances when the Redis adapter is enabled.
-    const sockets = await this.server.in(room(boardId)).fetchSockets();
+  toUser(userId: string, event: string, payload: unknown) {
+    this.server?.to(userRoom(userId)).emit(event, payload);
+  }
+
+  /** Removes a user's live connections from projects they just lost access to. */
+  async revokeProjects(userId: string, projectIds: string[]) {
+    if (!this.server) return;
+    for (const pid of projectIds) {
+      const sockets = await this.server.in(userRoom(userId)).fetchSockets();
+      for (const s of sockets) s.leave(projectRoom(pid));
+      await this.broadcastPresence(pid);
+    }
+  }
+
+  private async broadcastPresence(projectId: string) {
+    const sockets = await this.server.in(projectRoom(projectId)).fetchSockets();
     const users = new Map<string, UserDTO>();
     for (const s of sockets) if (s.data.user) users.set(s.data.user.id, s.data.user);
-    this.server.to(room(boardId)).emit(WS.PRESENCE, { boardId, users: [...users.values()] });
-    this.log.debug(`presence ${boardId}: ${users.size}`);
+    this.server.to(projectRoom(projectId)).emit(WS.PRESENCE, { projectId, users: [...users.values()] });
+    this.log.debug(`presence ${projectId}: ${users.size}`);
   }
 }

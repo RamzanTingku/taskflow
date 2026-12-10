@@ -1,4 +1,4 @@
-import { hasRole, positionBetween, ticketRef } from "@taskflow/shared";
+import { extractMentions, positionBetween, ticketRef } from "@taskflow/shared";
 import { describe, expect, it } from "vitest";
 
 describe("fractional ordering", () => {
@@ -8,9 +8,9 @@ describe("fractional ordering", () => {
   it("handles empty columns", () => expect(positionBetween(null, null)).toBe(1024));
 });
 
-describe("RBAC", () => {
-  it("lets admins do member things", () => expect(hasRole("ADMIN", "MEMBER")).toBe(true));
-  it("stops viewers from editing", () => expect(hasRole("VIEWER", "MEMBER")).toBe(false));
+describe("mentions", () => {
+  it("finds names and initials", () => expect(extractMentions("ping @nadia and @TI, not email@x.com")).toEqual(["nadia", "ti"]));
+  it("handles accents", () => expect(extractMentions("@tomás look")).toEqual(["tomás"]));
 });
 
 describe("ticketRef", () => {
