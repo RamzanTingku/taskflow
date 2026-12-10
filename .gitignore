@@ -1,0 +1,10 @@
+node_modules
+dist
+.next
+.turbo
+.expo
+*.log
+.env
+.env.local
+coverage
+next-env.d.ts
