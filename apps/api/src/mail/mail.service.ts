@@ -10,6 +10,11 @@ export class MailService {
   private readonly log = new Logger(MailService.name);
   private readonly transport: Transporter | null = process.env.SMTP_URL ? nodemailer.createTransport(process.env.SMTP_URL) : null;
 
+  /** False when no SMTP server is configured: nothing can actually be delivered. */
+  get enabled() {
+    return !!this.transport;
+  }
+
   async send(to: string, subject: string, text: string) {
     if (!this.transport) {
       this.log.log(`(no SMTP) to=${to} subject="${subject}"`);

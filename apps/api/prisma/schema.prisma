@@ -270,3 +270,11 @@ model WebPushSubscription {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
 }
+
+/// Attachment bytes when no S3 bucket is configured (small deployments, free hosting).
+model StoredFile {
+  key         String   @id
+  contentType String
+  data        Bytes
+  createdAt   DateTime @default(now())
+}

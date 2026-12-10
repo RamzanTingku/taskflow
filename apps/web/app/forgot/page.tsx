@@ -1,13 +1,17 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AuthCard } from "@/components/AuthCard";
 import { WakeGate } from "@/components/WakeGate";
-import { api, json } from "@/lib/api";
+import { api, getProviders, json } from "@/lib/api";
 
 export default function ForgotPage() {
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [mailOn, setMailOn] = useState(true);
+  useEffect(() => {
+    void getProviders().then((p) => setMailOn(p.email));
+  }, []);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -27,7 +31,12 @@ export default function ForgotPage() {
   return (
     <WakeGate>
       <AuthCard tag="Password" title={sent ? "Check your inbox" : "Forgot it?"}>
-        {sent ? (
+        {!mailOn ? (
+          <p style={{ margin: 0 }}>
+            This server doesn&apos;t send email, so passwords can&apos;t be reset by link. If you signed up with Google, use Continue with Google; otherwise ask
+            the person who runs this TaskFlow.
+          </p>
+        ) : sent ? (
           <p style={{ margin: 0 }}>
             If <b>{sent}</b> has a TaskFlow account, a reset link is on its way. It works for an hour, once. Nothing arrives for addresses we don&apos;t know.
           </p>

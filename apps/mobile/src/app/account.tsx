@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Btn, Caps, Field, timeAgo } from "@/components/ui";
-import { ApiError, api, del, patch, post, session, signOut } from "@/lib/api";
+import { ApiError, api, del, getProviders, patch, post, session, signOut } from "@/lib/api";
 import { app } from "@/lib/store";
 import { C, F } from "@/lib/theme";
 
@@ -20,6 +20,11 @@ export default function Account() {
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const note = (k: string, n: Note) => setNotes((x) => ({ ...x, [k]: n }));
   const fail = (k: string) => (e: unknown) => note(k, { err: (e as Error).message });
+
+  const [mailOn, setMailOn] = useState(false);
+  useEffect(() => {
+    void getProviders().then((p) => setMailOn(p.email));
+  }, []);
 
   const load = useCallback(async () => {
     const [m, s] = await Promise.all([api<MeDTO>("/auth/me"), api<SessionDTO[]>("/auth/sessions")]);
@@ -84,9 +89,11 @@ export default function Account() {
           <Caps style={{ color: C.ink2, fontSize: 9.5 }}>Email</Caps>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <Text style={{ fontFamily: F.monoBold, fontSize: 13, color: C.ink }}>{me.email}</Text>
-            <Text style={[st.pill, !me.emailVerified && { backgroundColor: C.mark }]}>{me.emailVerified ? "VERIFIED" : "NOT VERIFIED"}</Text>
+            {(me.emailVerified || mailOn) && (
+              <Text style={[st.pill, !me.emailVerified && { backgroundColor: C.mark }]}>{me.emailVerified ? "VERIFIED" : "NOT VERIFIED"}</Text>
+            )}
           </View>
-          {!me.emailVerified && !demo && (
+          {mailOn && !me.emailVerified && !demo && (
             <>
               <Text style={st.hint}>Confirm it to invite people and to join organisations that invited this address.</Text>
               <Btn small label="Send link again" style={{ alignSelf: "flex-start" }} onPress={() => post("/auth/verify-email/send").then(() => note("email", { ok: `Link sent to ${me.email}` }), fail("email"))} />

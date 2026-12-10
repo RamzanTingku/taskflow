@@ -17,6 +17,7 @@ import {
 import { z } from "zod";
 import { CurrentUser, isDemo, NoDemo, Public, type AuthUser } from "../common/auth.guard";
 import { ZodPipe } from "../common/zod.pipe";
+import { MailService } from "../mail/mail.service";
 import { AuthService } from "./auth.service";
 
 const refreshSchema = z.object({ refreshToken: z.string().min(10) });
@@ -24,7 +25,10 @@ const refreshSchema = z.object({ refreshToken: z.string().min(10) });
 @ApiTags("auth")
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly mail: MailService,
+  ) {}
 
   // ---- Sign in / up ----
 
@@ -56,7 +60,12 @@ export class AuthController {
   @Get("providers")
   providers() {
     const ids = (process.env.GOOGLE_CLIENT_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    return { google: ids.length > 0, googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID ?? ids[0] ?? null };
+    return {
+      google: ids.length > 0,
+      googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID || ids[0] || null,
+      /** Whether this server sends email (verification, password reset, invites). */
+      email: this.mail.enabled,
+    };
   }
 
   @Public()

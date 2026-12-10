@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Socket } from "socket.io-client";
-import { api, json, session, signOut } from "@/lib/api";
+import { api, getProviders, json, session, signOut } from "@/lib/api";
 import { disablePush, enablePush, pushState, registerWorker, type PushState } from "@/lib/push";
 import { useSocket } from "@/lib/useSocket";
 import { Avatar, Chev, Dropdown, MenuHead, MenuItem, MenuSep, Modal, ROLE_COPY, timeAgo, Toasts, useToast } from "./ui";
@@ -53,6 +53,10 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
   const [projects, setProjects] = useState<ProjectSummaryDTO[]>([]);
   const [members, setMembers] = useState<MemberDTO[]>([]);
   const [modal, setModal] = useState<"org" | "project" | null>(null);
+  const [mailOn, setMailOn] = useState(false);
+  useEffect(() => {
+    void getProviders().then((p) => setMailOn(p.email));
+  }, []);
   const socket = useSocket();
 
   const refresh = useCallback(async () => {
@@ -214,7 +218,7 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
           </div>
         </aside>
         <main className="main">
-          {!me.emailVerified && !me.isDemo && <VerifyBar email={me.email} />}
+          {mailOn && !me.emailVerified && !me.isDemo && <VerifyBar email={me.email} />}
           {children}
         </main>
       </div>

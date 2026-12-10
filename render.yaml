@@ -1,0 +1,65 @@
+# Render Blueprint: the TaskFlow API (Docker) and Redis.
+# Postgres lives on Neon and the web app on Vercel; see docs/deploy.md.
+# Render dashboard → New → Blueprint → pick this repo. Values marked sync: false are asked for.
+services:
+  - type: web
+    name: taskflow-api
+    runtime: docker
+    plan: free
+    region: oregon # keep it next to the Neon database (AWS us-west-2)
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths: [apps/api/**, packages/shared/**, pnpm-lock.yaml, render.yaml]
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Neon → Connection details → the direct (non-pooled) string, ending in ?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: taskflow-redis, property: connectionString }
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: FILE_URL_SECRET
+        generateValue: true
+      # The Vercel URL, e.g. https://taskflow-xyz.vercel.app (links in emails, CORS)
+      - key: WEB_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # Render's proxy sits in front of the app: trust one hop so rate limits see real client IPs.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DEMO_SEED_ON_BOOT
+        value: "true"
+      - key: DEMO_NIGHTLY_RESET
+        value: "true"
+      # Web Push: `npx web-push generate-vapid-keys`
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:admin@taskflow.dev
+      # Optional. Without SMTP, invites are shared by link and email verification/reset are hidden.
+      - key: SMTP_URL
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      # Optional, see docs/google-sign-in.md
+      - key: GOOGLE_CLIENT_IDS
+        sync: false
+      - key: GOOGLE_WEB_CLIENT_ID
+        sync: false
+
+  - type: keyvalue
+    name: taskflow-redis
+    plan: free
+    region: oregon
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # private network only

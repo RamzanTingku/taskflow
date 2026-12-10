@@ -11,3 +11,4 @@ next-env.d.ts
 .claude
 .DS_Store
 *.tsbuildinfo
+deploy/*.local.env

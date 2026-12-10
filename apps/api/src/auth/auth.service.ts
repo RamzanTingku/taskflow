@@ -152,6 +152,7 @@ export class AuthService {
   }
 
   async resendVerification(userId: string) {
+    if (!this.mail.enabled) throw new BadRequestException("Email isn't set up on this server");
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     // Throttle per account as well as per IP: one email a minute.
     const recent = await this.prisma.authToken.findFirst({ where: { userId, kind: "VERIFY_EMAIL", createdAt: { gt: new Date(Date.now() - 60_000) } } });

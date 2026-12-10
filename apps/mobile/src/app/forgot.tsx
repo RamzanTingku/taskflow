@@ -1,9 +1,9 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Btn, Caps, Field } from "@/components/ui";
-import { post } from "@/lib/api";
+import { getProviders, post } from "@/lib/api";
 import { C, F, shadow } from "@/lib/theme";
 
 /** Requests a reset link. The link opens the web app, which works on any device. */
@@ -14,6 +14,10 @@ export default function Forgot() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [mailOn, setMailOn] = useState(true);
+  useEffect(() => {
+    void getProviders().then((p) => setMailOn(p.email));
+  }, []);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -22,7 +26,11 @@ export default function Forgot() {
         <View style={{ borderWidth: 1.5, borderColor: C.ink, backgroundColor: C.card, padding: 18, gap: 14, ...shadow(6) }}>
           <Caps style={{ color: C.ink2 }}>Password</Caps>
           <Text style={{ fontFamily: F.serif, fontSize: 40, lineHeight: 42, color: C.ink }}>{sent ? "Check your inbox" : "Forgot it?"}</Text>
-          {sent ? (
+          {!mailOn ? (
+            <Text style={{ fontFamily: F.mono, fontSize: 13, lineHeight: 19, color: C.ink }}>
+              This server doesn&apos;t send email, so passwords can&apos;t be reset by link. If you signed up with Google, use Continue with Google.
+            </Text>
+          ) : sent ? (
             <Text style={{ fontFamily: F.mono, fontSize: 13, lineHeight: 19, color: C.ink }}>
               If {email.trim()} has a TaskFlow account, a reset link is on its way. Open it on this phone or any computer. It works for an hour, once.
             </Text>

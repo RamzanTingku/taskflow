@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar, Btn, Caps, Field, Seg, Select, Sheet } from "@/components/ui";
-import { api, post, session, signOut } from "@/lib/api";
+import { api, getProviders, post, session, signOut } from "@/lib/api";
 import { registerForPush } from "@/lib/push";
 import { useSocket } from "@/lib/socket";
 import { app, useApp } from "@/lib/store";
@@ -21,6 +21,10 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
   const [sheet, setSheet] = useState<"project" | "org" | null>(null);
   const [push, setPush] = useState<string | null>(null);
+  const [mailOn, setMailOn] = useState(false);
+  useEffect(() => {
+    void getProviders().then((p) => setMailOn(p.email));
+  }, []);
 
   const load = useCallback(async () => {
     if (!session.get()) return router.replace("/login");
@@ -77,7 +81,7 @@ export default function Home() {
           </Pressable>
         </View>
 
-        {me && !me.emailVerified && !me.isDemo && (
+        {mailOn && me && !me.emailVerified && !me.isDemo && (
           <Pressable onPress={() => router.push("/account")} style={st.verify} accessibilityRole="button">
             <Text style={{ fontFamily: F.mono, fontSize: 11.5, color: C.ink, lineHeight: 17 }}>
               <Text style={{ fontFamily: F.monoBold }}>Confirm {me.email}.</Text> Until then you can&apos;t invite people. Tap to resend the link.

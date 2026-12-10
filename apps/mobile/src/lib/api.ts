@@ -123,3 +123,16 @@ export async function signOut() {
   if (s) void fetch(`${API_URL}/auth/logout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: s.refreshToken }) }).catch(() => {});
   await session.set(null);
 }
+
+export interface Providers {
+  google: boolean;
+  googleWebClientId: string | null;
+  /** The server can send email (verification, resets, invites). */
+  email: boolean;
+}
+let providers: Promise<Providers> | null = null;
+/** What the server supports; fetched once per page load. */
+export function getProviders(): Promise<Providers> {
+  providers ??= api<Providers>("/auth/providers", {}, false).catch(() => ({ google: false, googleWebClientId: null, email: false }));
+  return providers;
+}

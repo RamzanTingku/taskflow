@@ -108,7 +108,8 @@ export class OrgsService {
     email = email.toLowerCase();
     const actor = await this.prisma.user.findUniqueOrThrow({ where: { id: actorId } });
     // Invites send email on our behalf: only from people who proved their own address.
-    if (!actor.emailVerifiedAt && !isDemo(actor)) throw new ForbiddenException("Confirm your email address before inviting people");
+    // (Without SMTP nothing is emailed, links are shared by hand, so there's nothing to abuse.)
+    if (this.mail.enabled && !actor.emailVerifiedAt && !isDemo(actor)) throw new ForbiddenException("Confirm your email address before inviting people");
     const existing = await this.prisma.user.findUnique({ where: { email }, include: { orgs: { where: { orgId } } } });
     if (existing?.orgs.length) throw new ConflictException("Already a member");
 

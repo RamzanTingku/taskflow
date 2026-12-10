@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { Avatar, timeAgo } from "@/components/ui";
 import { WakeGate } from "@/components/WakeGate";
-import { api, ApiError, json, session, signOut } from "@/lib/api";
+import { api, ApiError, getProviders, json, session, signOut } from "@/lib/api";
 
 export default function AccountPage() {
   return (
@@ -28,6 +28,7 @@ function Account() {
   const [notes, setNotes] = useState<Record<string, Note>>(params.get("reset") ? { password: { ok: "Password saved. Every other device was signed out." } } : {});
   const note = (k: string, n: Note) => setNotes((x) => ({ ...x, [k]: n }));
   const [back, setBack] = useState("/");
+  const [mailOn, setMailOn] = useState(false);
 
   const load = useCallback(async () => {
     const [m, s] = await Promise.all([api<MeDTO>("/auth/me"), api<SessionDTO[]>("/auth/sessions")]);
@@ -44,6 +45,7 @@ function Account() {
     const org = localStorage.getItem("taskflow.org");
     if (org) setBack(`/o/${org}`);
     void load();
+    void getProviders().then((p) => setMailOn(p.email));
   }, [load, router]);
 
   if (!me) return null;
@@ -174,14 +176,14 @@ function Account() {
             <b>{me.email}</b>
             {me.emailVerified ? (
               <span className="pill">Verified</span>
-            ) : (
+            ) : !mailOn ? null : (
               <>
                 <span className="pill" style={{ background: "var(--mark)" }}>Not verified</span>
                 <button className="btn btn--sm" onClick={() => void resend()}>Send link again</button>
               </>
             )}
           </div>
-          {!me.emailVerified && <span className="dim" style={{ fontSize: 11 }}>Confirm it to invite people and to join organisations that invited this address.</span>}
+          {mailOn && !me.emailVerified && <span className="dim" style={{ fontSize: 11 }}>Confirm it to invite people and to join organisations that invited this address.</span>}
         </div>
         <Msg k="email" />
       </section>
@@ -213,7 +215,7 @@ function Account() {
           <button className="btn btn--ink" style={{ justifySelf: "start" }} disabled={demo}>
             {me.hasPassword ? "Change password" : "Add password"}
           </button>
-          {me.hasPassword && (
+          {me.hasPassword && mailOn && (
             <Link href="/forgot" className="dim" style={{ fontSize: 11 }}>
               Forgot your current password?
             </Link>

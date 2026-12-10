@@ -3,7 +3,7 @@
 **A real-time Kanban for small teams, built as a ledger rather than a dashboard.**
 NestJS + PostgreSQL/Prisma + Socket.IO on the back end, with Next.js and Expo clients, in one Turborepo.
 
-> **Live demo:** _coming soon_ · click **Enter the demo**, no sign-up needed. The API runs on a free tier that sleeps when idle, so the first load can take 30–60 s.
+> **Live demo:** _coming soon_ ([how it's deployed](docs/deploy.md): Vercel + Render + Neon) · click **Enter the demo**, no sign-up needed. The API runs on a free tier that sleeps when idle, so the first load can take 30–60 s.
 
 <!-- screenshot / GIF goes here -->
 
@@ -16,7 +16,8 @@ NestJS + PostgreSQL/Prisma + Socket.IO on the back end, with Next.js and Expo cl
 | Real-time | Socket.IO rooms per project, authenticated at the handshake, presence, **Redis adapter**; access changes evict sockets immediately |
 | Drag and drop | dnd-kit on web (pointer, touch and keyboard); hold-to-drag on mobile with spring-loaded column tabs |
 | Ordering | **Fractional positions**: every drag is a one-row write ([ADR 0002](docs/adr/0002-fractional-ordering.md)) |
-| Auth | Email/password and **Google sign-in** (ID-token verification); 15-minute JWTs with **rotating refresh tokens and reuse detection** ([ADR 0003](docs/adr/0003-refresh-token-rotation.md)) |
+| Auth | Email/password and **Google sign-in** (ID-token verification); 15-minute JWTs with **rotating refresh tokens and reuse detection** ([ADR 0003](docs/adr/0003-refresh-token-rotation.md)); email verification, password reset and change, a **sessions list** with remote sign-out, account deletion |
+| Account security | Single-use hashed email links, no account enumeration, invites by email accepted only for verified addresses, Google sign-in can't be pre-hijacked through an unverified password account, a locked-down public demo account |
 | Attachments | Files, photo library and **camera capture**, stored in S3-compatible storage behind signed URLs, with upload progress |
 | Notifications | In-app inbox plus **Web Push** (VAPID, service worker) and **Expo push**, for assignments, @mentions, comments, moves and invites |
 | Type safety | Shared zod schemas and DTOs across API, web and mobile ([ADR 0001](docs/adr/0001-monorepo-with-shared-types.md)) |
@@ -68,6 +69,8 @@ Open http://localhost:3000, choose **Enter the demo**, then open the same projec
 | Adminer (DB browser; server `db`, user/password/db `taskflow`) | http://localhost:8082 |
 | SeaweedFS S3 | http://localhost:9000 |
 
+Run the auth end-to-end checks (34 of them, against the API and Mailpit) with `pnpm --filter @taskflow/api test:e2e:auth`.
+
 Web Push needs VAPID keys: `npx web-push generate-vapid-keys`, then set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`. Google sign-in is optional; see [docs/google-sign-in.md](docs/google-sign-in.md).
 
 ### The demo organisation
@@ -110,7 +113,7 @@ apps/api         NestJS · Prisma · Socket.IO · S3 · web-push · Swagger
 apps/web         Next.js App Router · dnd-kit · service worker
 apps/mobile      Expo (React Native) · expo-router · gesture-handler · reanimated
 packages/shared  zod schemas, DTOs, event names, access policy
-docs/            ADRs, ER diagram, Google sign-in setup
+docs/            ADRs, ER diagram, Google sign-in, deployment
 infra/           local storage config
 ```
 
@@ -118,7 +121,7 @@ infra/           local storage config
 
 Swagger UI is served at `http://localhost:4000/docs`. Main routes:
 
-- **Auth:** `POST /auth/{register,login,google,demo,refresh,logout}`, `GET /auth/providers`
+- **Auth:** `POST /auth/{register,login,google,demo,refresh,logout}`, `GET /auth/providers`, `POST /auth/{verify-email,verify-email/send,forgot-password,reset-password,password}`, `GET|PATCH|DELETE /auth/me`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `POST /auth/sessions/revoke-others`
 - **Organisations:** `GET|POST /orgs`, `GET|PATCH|DELETE /orgs/:orgId/members[/:userId]`, `GET|POST|DELETE /orgs/:orgId/invites`, `GET /invites/:token`, `POST /invites/:token/accept`
 - **Projects:** `GET|POST /orgs/:orgId/projects`, `GET|PATCH|DELETE /projects/:id`, `POST /projects/:id/{members,columns}`
 - **Tickets:** `POST /projects/:projectId/tasks`, `GET|PATCH|DELETE /tasks/:id`, `POST /tasks/:id/{move,comments,attachments}`, `DELETE /attachments/:id`
