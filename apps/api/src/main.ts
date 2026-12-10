@@ -14,7 +14,7 @@ async function bootstrap() {
   if (process.env.TRUST_PROXY) app.set("trust proxy", Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
 
   app.enableCors({
-    origin: (process.env.CORS_ORIGINS ?? "http://localhost:3000").split(",").map((s) => s.trim()),
+    origin: (process.env.CORS_ORIGINS ?? "http://localhost:3000").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean), // browsers send origins without a trailing slash
     credentials: true,
   });
   app.enableShutdownHooks();

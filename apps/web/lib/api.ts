@@ -1,7 +1,8 @@
 "use client";
 import type { AuthTokens, MeDTO } from "@taskflow/shared";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+// A trailing slash would make every path "//auth/...", which the API answers with 404.
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").trim().replace(/\/+$/, "");
 const KEY = "taskflow.session";
 
 export interface Session extends AuthTokens {
