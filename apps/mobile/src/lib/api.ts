@@ -38,17 +38,20 @@ export class ApiError extends Error {
 }
 
 let refreshing: Promise<boolean> | null = null;
-function refreshOnce() {
+
+/** Exchanges the refresh token once, however many requests or sockets ask at the same time. */
+export function refreshSession(usedAccessToken: string | undefined): Promise<boolean> {
   refreshing ??= (async () => {
     const s = current;
     if (!s) return false;
+    if (usedAccessToken && s.accessToken !== usedAccessToken) return true;
     const res = await fetch(`${API_URL}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: s.refreshToken }),
     }).catch(() => null);
     if (!res?.ok) {
-      await session.set(null);
+      if (res?.status === 401) await session.set(null);
       return false;
     }
     await session.set({ ...s, ...(await res.json()) });
@@ -68,7 +71,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
       ...(init.headers as Record<string, string>),
     },
   });
-  if (res.status === 401 && retry && s && (await refreshOnce())) return api<T>(path, init, false);
+  if (res.status === 401 && retry && s && (await refreshSession(s.accessToken))) return api<T>(path, init, false);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new ApiError(res.status, body.message ?? `HTTP ${res.status}`);

@@ -3,8 +3,7 @@ import { JwtService } from "@nestjs/jwt";
 import {
   ConnectedSocket,
   MessageBody,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -15,7 +14,7 @@ import { AccessService } from "../common/access.service";
 import { toUser } from "../common/mappers";
 import { PrismaService } from "../prisma/prisma.service";
 
-type AuthedSocket = Socket & { data: { user?: UserDTO; ready?: Promise<void> } };
+type AuthedSocket = Socket & { data: { user?: UserDTO } };
 const room = (boardId: string) => `board:${boardId}`;
 
 /**
@@ -24,7 +23,7 @@ const room = (boardId: string) => `board:${boardId}`;
  * `toBoard()`, so mutations from any client (web, mobile, curl) reach everyone.
  */
 @WebSocketGateway({ cors: { origin: true, credentials: true } })
-export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class RealtimeGateway implements OnGatewayInit {
   @WebSocketServer() server!: Server;
   private readonly log = new Logger(RealtimeGateway.name);
 
@@ -34,28 +33,33 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly access: AccessService,
   ) {}
 
-  handleConnection(socket: AuthedSocket) {
-    // Messages can arrive before this async lookup finishes, so handlers await `ready`.
-    socket.data.ready = (async () => {
+  /**
+   * Authenticate in handshake middleware rather than after connecting: a bad or expired
+   * token then surfaces on the client as `connect_error: unauthorized`, which the client
+   * answers by refreshing its token and reconnecting. (A server-side disconnect after
+   * connecting would stop socket.io-client from ever retrying.)
+   */
+  afterInit(server: Server) {
+    server.use(async (socket: AuthedSocket, next) => {
       try {
         const token = socket.handshake.auth?.token as string | undefined;
         const payload = this.jwt.verify<{ sub: string }>(token ?? "", { secret: process.env.JWT_ACCESS_SECRET });
         const user = await this.prisma.user.findUniqueOrThrow({ where: { id: payload.sub } });
         socket.data.user = toUser(user);
+        // Rooms are already empty in "disconnect", so capture them while leaving.
+        socket.on("disconnecting", () => {
+          const boards = [...socket.rooms].filter((r) => r.startsWith("board:")).map((r) => r.slice(6));
+          setTimeout(() => boards.forEach((b) => void this.broadcastPresence(b)), 0);
+        });
+        next();
       } catch {
-        socket.emit("error", "unauthorized");
-        socket.disconnect(true);
+        next(new Error("unauthorized"));
       }
-    })();
-  }
-
-  async handleDisconnect(socket: AuthedSocket) {
-    for (const r of socket.rooms) if (r.startsWith("board:")) await this.broadcastPresence(r.slice(6));
+    });
   }
 
   @SubscribeMessage(WS.JOIN_BOARD)
   async join(@ConnectedSocket() socket: AuthedSocket, @MessageBody() boardId: string) {
-    await socket.data.ready;
     const user = socket.data.user;
     if (!user) return { ok: false };
     try {

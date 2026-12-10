@@ -80,6 +80,8 @@ function Board() {
       setBoard((b) => (b && !b.columns.some((x) => x.id === c.id) ? { ...b, columns: [...b.columns, c] } : b)),
     );
     socket.on(WS.PRESENCE, (p: PresenceDTO) => p.boardId === bid && setOnline(p.users));
+    // The socket may have connected before these listeners were attached.
+    if (socket.connected) onConnect();
     return () => {
       socket.emit(WS.LEAVE_BOARD, bid);
       socket.removeAllListeners();

@@ -30,22 +30,37 @@ export class ApiError extends Error {
 
 let refreshing: Promise<boolean> | null = null;
 
-/** Exchanges the refresh token once, even if many requests hit 401 at the same time. */
-async function refreshOnce(): Promise<boolean> {
+/**
+ * Exchanges the refresh token. Safe under concurrency:
+ * - one in-flight refresh per tab (shared promise);
+ * - across tabs, a Web Lock serialises refreshes, and a tab that finds a newer
+ *   token already in localStorage (another tab refreshed) just uses it.
+ * `usedAccessToken` is the token that just failed, so we can tell whether a refresh is still needed.
+ */
+export function refreshSession(usedAccessToken: string | undefined): Promise<boolean> {
   refreshing ??= (async () => {
-    const s = session.get();
-    if (!s) return false;
-    const res = await fetch(`${API_URL}/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken: s.refreshToken }),
-    });
-    if (!res.ok) {
-      session.clear();
+    const run = async () => {
+      const s = session.get();
+      if (!s) return false;
+      if (usedAccessToken && s.accessToken !== usedAccessToken) return true;
+      const res = await fetch(`${API_URL}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: s.refreshToken }),
+      }).catch(() => null);
+      if (res?.ok) {
+        session.set({ ...s, ...(await res.json()) });
+        return true;
+      }
+      // Lost a race with another tab? Its fresh session is already stored.
+      const now = session.get();
+      if (now && now.refreshToken !== s.refreshToken) return true;
+      if (res && res.status === 401) session.clear();
       return false;
-    }
-    session.set({ ...s, ...(await res.json()) });
-    return true;
+    };
+    return typeof navigator !== "undefined" && navigator.locks
+      ? navigator.locks.request("taskflow-refresh", run)
+      : run();
   })().finally(() => setTimeout(() => (refreshing = null), 0));
   return refreshing;
 }
@@ -61,8 +76,8 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
       ...init.headers,
     },
   });
-  if (res.status === 401 && retry && s && (await refreshOnce())) return api<T>(path, init, false);
-  if (res.status === 401) {
+  if (res.status === 401 && retry && s && (await refreshSession(s.accessToken))) return api<T>(path, init, false);
+  if (res.status === 401 && !path.startsWith("/auth/")) {
     session.clear();
     if (typeof window !== "undefined" && !location.pathname.startsWith("/login")) location.href = "/login";
   }

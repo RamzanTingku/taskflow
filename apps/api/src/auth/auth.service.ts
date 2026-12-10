@@ -78,6 +78,8 @@ export class AuthService {
     });
     if (!stored) throw new UnauthorizedException();
     if (stored.revokedAt) {
+      // Two tabs refreshing at the same moment is not theft: give a short grace window.
+      if (Date.now() - stored.revokedAt.getTime() < 10_000) throw new UnauthorizedException("Token already rotated");
       await this.prisma.refreshToken.updateMany({
         where: { family: stored.family, revokedAt: null },
         data: { revokedAt: new Date() },

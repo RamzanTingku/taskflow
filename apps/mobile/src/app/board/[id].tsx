@@ -39,11 +39,12 @@ export default function BoardScreen() {
   useEffect(() => {
     if (!socket) return;
     const flash = (t: TaskDTO) => boardStore.upsert(t, true);
-    socket.on("connect", () => {
+    const onConnect = () => {
       setLive(true);
       socket.emit(WS.JOIN_BOARD, id);
       boardStore.load(id);
-    });
+    };
+    socket.on("connect", onConnect);
     socket.on("disconnect", () => setLive(false));
     socket.on(WS.TASK_CREATED, flash);
     socket.on(WS.TASK_UPDATED, flash);
@@ -51,6 +52,7 @@ export default function BoardScreen() {
     socket.on(WS.TASK_DELETED, ({ id: tid }: { id: string }) => boardStore.remove(tid));
     socket.on(WS.COLUMN_CREATED, () => boardStore.load(id));
     socket.on(WS.PRESENCE, (p: PresenceDTO) => p.boardId === id && setOnline(p.users));
+    if (socket.connected) onConnect();
     return () => {
       socket.emit(WS.LEAVE_BOARD, id);
       socket.removeAllListeners();
