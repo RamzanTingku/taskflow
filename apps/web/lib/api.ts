@@ -89,3 +89,39 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
 }
 
 export const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
+
+/**
+ * Multipart upload with progress (fetch can't report upload progress, XHR can).
+ * Retries once after a token refresh, like `api()`.
+ */
+export function upload<T>(path: string, file: Blob, name: string, onProgress?: (pct: number) => void, retry = true): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const s = session.get();
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}${path}`);
+    if (s) xhr.setRequestHeader("Authorization", `Bearer ${s.accessToken}`);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.round((e.loaded / e.total) * 100));
+    xhr.onerror = () => reject(new ApiError(0, "Network error"));
+    xhr.onload = async () => {
+      if (xhr.status === 401 && retry && s && (await refreshSession(s.accessToken))) {
+        return upload<T>(path, file, name, onProgress, false).then(resolve, reject);
+      }
+      let body: { message?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
+      else reject(new ApiError(xhr.status, body.message ?? "Upload failed"));
+    };
+    const fd = new FormData();
+    fd.append("file", file, name);
+    xhr.send(fd);
+  });
+}
+
+export function signOut() {
+  const s = session.get();
+  if (s) void fetch(`${API_URL}/auth/logout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: s.refreshToken }) }).catch(() => {});
+  session.clear();
+  location.href = "/login";
+}
