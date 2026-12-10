@@ -82,3 +82,40 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
 export const post = <T>(path: string, body?: unknown) =>
   api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 export const patch = <T>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
+
+export const del = (path: string) => api<void>(path, { method: "DELETE" });
+
+/** A picked file: a native `uri`, or on web the browser `File`. */
+export type UploadFile = { uri: string; name: string; type: string; file?: Blob };
+
+/** Multipart upload with progress (XHR reports upload progress on iOS, Android and web). */
+export function upload<T>(path: string, f: UploadFile, onProgress?: (pct: number) => void, retry = true): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const s = current;
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}${path}`);
+    if (s) xhr.setRequestHeader("Authorization", `Bearer ${s.accessToken}`);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.round((e.loaded / e.total) * 100));
+    xhr.onerror = () => reject(new ApiError(0, "Network error"));
+    xhr.onload = async () => {
+      if (xhr.status === 401 && retry && s && (await refreshSession(s.accessToken))) return upload<T>(path, f, onProgress, false).then(resolve, reject);
+      let body: { message?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
+      else reject(new ApiError(xhr.status, body.message ?? "Upload failed"));
+    };
+    const fd = new FormData();
+    // React Native's FormData takes {uri, name, type}; the web needs the real Blob.
+    if (f.file) fd.append("file", f.file, f.name);
+    else fd.append("file", { uri: f.uri, name: f.name, type: f.type } as unknown as Blob);
+    xhr.send(fd);
+  });
+}
+
+export async function signOut() {
+  const s = current;
+  if (s) void fetch(`${API_URL}/auth/logout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: s.refreshToken }) }).catch(() => {});
+  await session.set(null);
+}

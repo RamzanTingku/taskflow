@@ -35,6 +35,14 @@
           "color": "#e2431c",
           "defaultChannel": "default"
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "TaskFlow attaches the photos you pick to tickets.",
+          "cameraPermission": "TaskFlow uses the camera to attach photos to tickets.",
+          "microphonePermission": false
+        }
       ]
     ],
     "scheme": "taskflow",

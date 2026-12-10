@@ -32,3 +32,14 @@ export const caps = {
   textTransform: "uppercase" as const,
   color: C.ink,
 };
+
+export const shadow = (n = 3, color: string = C.ink) => ({ boxShadow: `${n}px ${n}px 0px ${color}` });
+export const AV = [C.ink, C.mark, C.signal, C.card, "#c9d9c2"] as const;
+export const AV_FG = [C.paper, C.ink, C.card, C.ink, C.ink] as const;
+export const PRIO_LABEL = { LOW: "Low", MEDIUM: "Medium", HIGH: "High", URGENT: "Urgent" } as const;
+export const ROLE_COPY: Record<string, string> = {
+  OWNER: "Everything, including other owners.",
+  ADMIN: "Members, invites and every project, private ones included.",
+  MEMBER: "Edit tickets in shared projects and private ones you're added to.",
+  VIEWER: "Read shared projects. Can't move or edit tickets.",
+};
