@@ -1,11 +1,11 @@
 "use client";
-import type { AuthTokens, UserDTO } from "@taskflow/shared";
+import type { AuthTokens, MeDTO } from "@taskflow/shared";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 const KEY = "taskflow.session";
 
 export interface Session extends AuthTokens {
-  user: UserDTO;
+  user: MeDTO;
 }
 
 export const session = {
@@ -19,6 +19,11 @@ export const session = {
   },
   clear() {
     localStorage.removeItem(KEY);
+  },
+  /** Keeps tokens, replaces the cached profile (after /auth/me, a rename, verification). */
+  setUser(user: MeDTO) {
+    const s = this.get();
+    if (s) this.set({ ...s, user });
   },
 };
 

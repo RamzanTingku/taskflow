@@ -1,11 +1,11 @@
-import type { AuthTokens, UserDTO } from "@taskflow/shared";
+import type { AuthTokens, MeDTO } from "@taskflow/shared";
 import { storage } from "./storage";
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000";
 const KEY = "taskflow.session";
 
 export interface Session extends AuthTokens {
-  user: UserDTO;
+  user: MeDTO;
 }
 
 // In-memory copy so synchronous readers (socket auth) don't hit storage.
@@ -24,6 +24,10 @@ export const session = {
     if (s) await storage.set(KEY, JSON.stringify(s));
     else await storage.remove(KEY);
     listeners.forEach((l) => l(s));
+  },
+  /** Keeps tokens, replaces the cached profile. */
+  async setUser(user: MeDTO) {
+    if (current) await this.set({ ...current, user });
   },
   subscribe(fn: (s: Session | null) => void) {
     listeners.add(fn);
@@ -83,7 +87,7 @@ export const post = <T>(path: string, body?: unknown) =>
   api<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 export const patch = <T>(path: string, body: unknown) => api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
-export const del = (path: string) => api<void>(path, { method: "DELETE" });
+export const del = (path: string, body?: unknown) => api<void>(path, { method: "DELETE", ...(body !== undefined && { body: JSON.stringify(body) }) });
 
 /** A picked file: a native `uri`, or on web the browser `File`. */
 export type UploadFile = { uri: string; name: string; type: string; file?: Blob };

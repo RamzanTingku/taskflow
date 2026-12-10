@@ -6,7 +6,7 @@ import {
   type NotificationDTO,
   type OrgDTO,
   type ProjectSummaryDTO,
-  type UserDTO,
+  type MeDTO,
 } from "@taskflow/shared";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,7 +19,7 @@ import { Avatar, Chev, Dropdown, MenuHead, MenuItem, MenuSep, Modal, ROLE_COPY, 
 import { WakeGate } from "./WakeGate";
 
 interface AppCtx {
-  me: UserDTO;
+  me: MeDTO;
   socket: Socket | null;
   orgs: OrgDTO[];
   org: OrgDTO | null;
@@ -48,7 +48,7 @@ export function Shell({ orgId, projectId, children }: { orgId: string; projectId
 function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?: string; children: ReactNode }) {
   const router = useRouter();
   const toast = useToast();
-  const [me, setMe] = useState<UserDTO | null>(null);
+  const [me, setMe] = useState<MeDTO | null>(null);
   const [orgs, setOrgs] = useState<OrgDTO[]>([]);
   const [projects, setProjects] = useState<ProjectSummaryDTO[]>([]);
   const [members, setMembers] = useState<MemberDTO[]>([]);
@@ -79,6 +79,11 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
       return;
     }
     setMe(s.user);
+    // The cached profile can be stale (verified elsewhere, renamed): refresh it.
+    api<MeDTO>("/auth/me").then((m) => {
+      session.setUser(m);
+      setMe(m);
+    }, () => {});
     localStorage.setItem(LAST_ORG, orgId);
     void refresh();
     void registerWorker();
@@ -139,6 +144,7 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
             <MenuItem onSelect={() => router.push(`/o/${orgId}/members`)}>People &amp; invites</MenuItem>
             <MenuItem onSelect={() => setModal("org")}>+ New organisation</MenuItem>
             <MenuSep />
+            <MenuItem onSelect={() => router.push("/account")}>Account &amp; security</MenuItem>
             <MenuItem onSelect={signOut}>Sign out · {me.email}</MenuItem>
           </Dropdown>
 
@@ -193,7 +199,9 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
             <div className="me-row">
               <Avatar user={me} size="lg" />
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis" }}>{me.name}</div>
+                <Link href="/account" style={{ display: "block", fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", color: "inherit" }}>
+                  {me.name}
+                </Link>
                 <div className="caps" style={{ fontSize: 9 }}>
                   {org ? <span className="pill pill--ink">{org.role}</span> : null}
                 </div>
@@ -205,7 +213,10 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
             </button>
           </div>
         </aside>
-        <main className="main">{children}</main>
+        <main className="main">
+          {!me.emailVerified && !me.isDemo && <VerifyBar email={me.email} />}
+          {children}
+        </main>
       </div>
       {modal === "org" && <NewOrgModal onClose={() => setModal(null)} />}
       {modal === "project" && (
@@ -221,6 +232,34 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
         />
       )}
     </Ctx.Provider>
+  );
+}
+
+// ---------- Email verification reminder ----------
+function VerifyBar({ email }: { email: string }) {
+  const [state, setState] = useState<"idle" | "sent" | string>("idle");
+  return (
+    <div className="verify-bar" role="status">
+      <span>
+        <b>Confirm {email}.</b> Until then you can&apos;t invite people, and invitations sent to this address wait.
+      </span>
+      {state === "sent" ? (
+        <span className="caps" style={{ fontSize: 10 }}>Link sent · check your inbox</span>
+      ) : (
+        <button
+          className="btn btn--sm"
+          onClick={() =>
+            api("/auth/verify-email/send", { method: "POST" }).then(
+              () => setState("sent"),
+              (e: Error) => setState(e.message),
+            )
+          }
+        >
+          Send link
+        </button>
+      )}
+      {state !== "idle" && state !== "sent" && <span className="err">{state}</span>}
+    </div>
   );
 }
 

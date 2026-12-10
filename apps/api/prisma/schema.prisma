@@ -48,6 +48,8 @@ model User {
   passwordHash     String?
   googleId         String?             @unique
   avatarUrl        String?
+  /// Set once the person proves they own the email (link, invite link or Google).
+  emailVerifiedAt  DateTime?
   createdAt        DateTime            @default(now())
   orgs             OrgMember[]
   projects         ProjectMember[]
@@ -61,6 +63,26 @@ model User {
   notifications    Notification[]      @relation("recipient")
   actedOn          Notification[]      @relation("actor")
   invitesSent      Invite[]
+  authTokens       AuthToken[]
+}
+
+enum AuthTokenKind {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+/// Single-use emailed links (verify email, reset password). Stored hashed.
+model AuthToken {
+  id        String        @id @default(cuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      AuthTokenKind
+  tokenHash String        @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  @@index([userId, kind])
 }
 
 /// Opaque refresh tokens, stored hashed and rotated on every use.
@@ -74,8 +96,13 @@ model RefreshToken {
   expiresAt DateTime
   revokedAt DateTime?
   createdAt DateTime  @default(now())
+  /// Device label for the sessions list, copied forward on rotation.
+  userAgent String?
+  /// When this session family first signed in.
+  startedAt DateTime  @default(now())
 
   @@index([family])
+  @@index([userId])
 }
 
 model Organization {

@@ -66,7 +66,7 @@ export async function seedDemo(prisma: PrismaClient, { reset = false } = {}) {
   const hash = await bcrypt.hash(DEMO_PASSWORD, 10);
   const users: User[] = [];
   for (const p of PEOPLE) {
-    users.push(await prisma.user.upsert({ where: { email: p.email }, create: { email: p.email, name: p.name, passwordHash: hash }, update: {} }));
+    users.push(await prisma.user.upsert({ where: { email: p.email }, create: { email: p.email, name: p.name, passwordHash: hash, emailVerifiedAt: new Date() }, update: {} }));
   }
   const demo = users[0]!;
   const existing = await prisma.organization.findUnique({ where: { slug: "atlas-labs" } });
@@ -75,7 +75,7 @@ export async function seedDemo(prisma: PrismaClient, { reset = false } = {}) {
     // Remove what visitors created: the demo org, orgs they own, their notifications and pending invites.
     await prisma.organization.deleteMany({ where: { OR: [{ slug: "atlas-labs" }, { members: { some: { userId: demo.id, role: "OWNER" } } }] } });
     await prisma.notification.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
-    await prisma.user.updateMany({ where: { id: { in: users.map((u) => u.id) } }, data: { passwordHash: hash } });
+    await prisma.user.updateMany({ where: { id: { in: users.map((u) => u.id) } }, data: { passwordHash: hash, emailVerifiedAt: new Date() } });
   }
 
   const org = await prisma.organization.create({

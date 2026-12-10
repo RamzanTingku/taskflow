@@ -34,6 +34,11 @@ function Login() {
   const [email, setEmail] = useState(params.get("email") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const notice = params.get("ended")
+    ? "You were signed out because this session was ended from another device or your password changed."
+    : params.get("deleted")
+      ? "Your account was deleted."
+      : null;
   const [google, setGoogle] = useState<{ enabled: boolean; clientId: string | null } | null>(null);
   const gBtn = useRef<HTMLDivElement>(null);
 
@@ -121,6 +126,12 @@ function Login() {
           </div>
         )}
 
+        {notice && (
+          <div className="slip" data-tag="SIGNED OUT" role="status">
+            <span>{notice}</span>
+          </div>
+        )}
+
         <div className="tabs" role="tablist">
           <button role="tab" aria-selected={mode === "login"} onClick={() => setMode("login")}>
             Sign in
@@ -154,7 +165,14 @@ function Login() {
             <input id="email" name="email" type="email" className="input" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password" style={{ display: "flex", justifyContent: "space-between" }}>
+              Password
+              {mode === "login" && (
+                <a href="/forgot" style={{ textTransform: "none", letterSpacing: 0, fontSize: 11 }}>
+                  Forgot?
+                </a>
+              )}
+            </label>
             <input
               id="password"
               name="password"
@@ -179,6 +197,11 @@ function Login() {
           <button className="btn btn--signal" disabled={busy}>
             {busy ? "One moment…" : mode === "login" ? "Sign in" : "Create account"}
           </button>
+          {mode === "register" && !invite && (
+            <p className="dim" style={{ margin: 0, fontSize: 11 }}>
+              We&apos;ll email a link to confirm your address.
+            </p>
+          )}
         </form>
       </section>
     </main>

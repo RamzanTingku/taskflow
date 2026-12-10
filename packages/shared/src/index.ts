@@ -54,10 +54,11 @@ export const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 // ---------- Auth ----------
+const password = z.string().min(8, "Use at least 8 characters").max(128);
 export const registerSchema = z.object({
   email: z.string().email(),
   name: z.string().min(1).max(80),
-  password: z.string().min(8).max(128),
+  password,
   /** Optional: create an organisation on sign-up. Skipped when joining by invite. */
   orgName: z.string().min(1).max(60).optional(),
   inviteToken: z.string().optional(),
@@ -78,7 +79,39 @@ export interface UserDTO {
   initials: string;
   avatarUrl: string | null;
 }
-export type AuthResponse = AuthTokens & { user: UserDTO };
+/** The signed-in person: UserDTO plus what only they should see about their account. */
+export interface MeDTO extends UserDTO {
+  emailVerified: boolean;
+  hasPassword: boolean;
+  hasGoogle: boolean;
+  /** The shared portfolio demo account: account changes and outbound email are disabled. */
+  isDemo: boolean;
+}
+export type AuthResponse = AuthTokens & { user: MeDTO };
+
+export interface SessionDTO {
+  id: string;
+  device: string;
+  startedAt: string;
+  lastActiveAt: string;
+  current: boolean;
+}
+
+export const forgotPasswordSchema = z.object({ email: z.string().email() });
+export const resetPasswordSchema = z.object({ token: z.string().min(20), password });
+export const verifyEmailSchema = z.object({ token: z.string().min(20) });
+export const changePasswordSchema = z.object({ currentPassword: z.string().optional(), newPassword: password });
+export const updateProfileSchema = z.object({ name: z.string().trim().min(1).max(80) });
+export const deleteAccountSchema = z.object({ confirmEmail: z.string().email(), password: z.string().optional() });
+
+/** Readable device label from a User-Agent header, for the sessions list. */
+export function deviceLabel(ua: string | null | undefined): string {
+  if (!ua) return "Unknown device";
+  if (/Expo|okhttp|CFNetwork|Darwin/i.test(ua) && !/Mozilla/.test(ua)) return /okhttp/i.test(ua) ? "TaskFlow app · Android" : "TaskFlow app · iOS";
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  const os = /iPhone|iPad/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Mac OS X/.test(ua) ? "macOS" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "";
+  return os ? `${browser} · ${os}` : browser;
+}
 
 // ---------- Organisations ----------
 export interface OrgDTO {
@@ -248,6 +281,8 @@ export const WS = {
   COLUMN_CREATED: "column:created",
   NOTIFICATION: "notification",
   ACCESS_CHANGED: "access:changed",
+  /** This sign-in was ended elsewhere (sign out everywhere, password change): clients sign out. */
+  SESSION_ENDED: "session:ended",
 } as const;
 
 export interface PresenceDTO {

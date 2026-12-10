@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { WS } from "@taskflow/shared";
 import { io, type Socket } from "socket.io-client";
 import { API_URL, refreshSession, session } from "./api";
 
@@ -23,6 +24,11 @@ export function useSocket(): Socket | null {
       if (err.message !== "unauthorized") return; // network errors: socket.io retries by itself
       if (await refreshSession(used)) s.connect();
       else location.href = "/login";
+    });
+    // Signed out from another device, password changed or account deleted: leave now.
+    s.on(WS.SESSION_ENDED, () => {
+      session.clear();
+      location.href = "/login?ended=1";
     });
     setSocket(s);
     return () => {

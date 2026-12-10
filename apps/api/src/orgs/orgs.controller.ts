@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { createOrgSchema, inviteSchema, updateMemberSchema, type OrgRole } from "@taskflow/shared";
 import { z } from "zod";
 import { AccessService } from "../common/access.service";
-import { CurrentUser, Public, type AuthUser } from "../common/auth.guard";
+import { CurrentUser, NoDemo, Public, type AuthUser } from "../common/auth.guard";
 import { ZodPipe } from "../common/zod.pipe";
 import { OrgsService } from "./orgs.service";
 
@@ -41,6 +41,7 @@ export class OrgsController {
   }
 
   @Delete("orgs/:orgId/members/:userId")
+  @NoDemo()
   @HttpCode(204)
   async remove(@CurrentUser() u: AuthUser, @Param("orgId") orgId: string, @Param("userId") userId: string) {
     // Anyone may leave; removing others needs ADMIN.

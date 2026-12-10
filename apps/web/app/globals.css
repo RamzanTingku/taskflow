@@ -280,3 +280,18 @@ button { cursor: pointer; }
   .ledger-table { display: block; overflow-x: auto; }
   .ledger-table td, .ledger-table th { white-space: nowrap; }
 }
+
+/* ---------- Account ---------- */
+.auth-card { display: grid; gap: 14px; max-width: 480px; width: 100%; }
+.ok { color: var(--ok); font-weight: 700; }
+.verify-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1.5px solid var(--ink); background: var(--mark); font-size: 12px; }
+.verify-bar b { font-weight: 700; }
+.verify-bar .btn { padding: 4px 10px; }
+.account { max-width: 760px; padding: 28px 32px 80px; display: grid; gap: 30px; }
+.account section { display: grid; gap: 14px; }
+.account .row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.account .row .field { flex: 1; min-width: 200px; }
+.sess { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--hair); }
+.sess__meta { font-size: 11px; color: var(--ink-2); }
+.danger { border: 1.5px solid var(--signal); padding: 16px; display: grid; gap: 12px; background: var(--card); }
+.danger .section-h { border-color: var(--signal); color: var(--signal); }

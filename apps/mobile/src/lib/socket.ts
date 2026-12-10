@@ -1,3 +1,4 @@
+import { WS } from "@taskflow/shared";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { io, type Socket } from "socket.io-client";
@@ -25,6 +26,11 @@ function connect() {
     if (err.message !== "unauthorized") return;
     if (await refreshSession(used)) s.connect();
     else router.replace("/login");
+  });
+  // Ended from another device, password changed or account deleted.
+  s.on(WS.SESSION_ENDED, () => {
+    void session.set(null);
+    router.replace({ pathname: "/login", params: { ended: "1" } });
   });
   shared = s;
   subs.forEach((f) => f(s));

@@ -14,7 +14,7 @@ import {
 } from "@taskflow/shared";
 import { z } from "zod";
 import { AccessService } from "../common/access.service";
-import { CurrentUser, type AuthUser } from "../common/auth.guard";
+import { CurrentUser, NoDemo, type AuthUser } from "../common/auth.guard";
 import { taskInclude, toTask, toUser } from "../common/mappers";
 import { ZodPipe } from "../common/zod.pipe";
 import { PrismaService } from "../prisma/prisma.service";
@@ -112,6 +112,7 @@ export class ProjectsController {
   }
 
   @Delete("projects/:id")
+  @NoDemo()
   @HttpCode(204)
   async remove(@CurrentUser() u: AuthUser, @Param("id") id: string) {
     await this.access.requireProject(u.id, id, "manage");

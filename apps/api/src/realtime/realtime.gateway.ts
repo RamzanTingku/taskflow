@@ -7,7 +7,7 @@ import { AccessService } from "../common/access.service";
 import { toUser } from "../common/mappers";
 import { PrismaService } from "../prisma/prisma.service";
 
-type AuthedSocket = Socket & { data: { user?: UserDTO } };
+type AuthedSocket = Socket & { data: { user?: UserDTO; fam?: string } };
 const projectRoom = (id: string) => `project:${id}`;
 const userRoom = (id: string) => `user:${id}`;
 
@@ -32,9 +32,14 @@ export class RealtimeGateway implements OnGatewayInit {
     server.use(async (socket: AuthedSocket, next) => {
       try {
         const token = socket.handshake.auth?.token as string | undefined;
-        const payload = this.jwt.verify<{ sub: string }>(token ?? "", { secret: process.env.JWT_ACCESS_SECRET });
+        const payload = this.jwt.verify<{ sub: string; fam?: string }>(token ?? "", { secret: process.env.JWT_ACCESS_SECRET });
         const user = await this.prisma.user.findUniqueOrThrow({ where: { id: payload.sub } });
+        // A signed-out session must not keep a live connection through a still-valid access token.
+        if (payload.fam && !(await this.prisma.refreshToken.findFirst({ where: { family: payload.fam, revokedAt: null } }))) {
+          throw new Error("session revoked");
+        }
         socket.data.user = toUser(user);
+        socket.data.fam = payload.fam;
         await socket.join(userRoom(user.id));
         // Rooms are already empty in "disconnect", so capture them while leaving.
         socket.on("disconnecting", () => {
@@ -69,6 +74,21 @@ export class RealtimeGateway implements OnGatewayInit {
 
   toUser(userId: string, event: string, payload: unknown) {
     this.server?.to(userRoom(userId)).emit(event, payload);
+  }
+
+  /**
+   * Closes a user's live connections: every one, or all but one session family. Used on
+   * sign-out, password change and account deletion.
+   */
+  async disconnectUser(userId: string, opts: { only?: string; except?: string } = {}) {
+    if (!this.server) return;
+    for (const s of await this.server.in(userRoom(userId)).fetchSockets()) {
+      const fam = (s.data as { fam?: string }).fam;
+      if (opts.only && fam !== opts.only) continue;
+      if (opts.except && fam === opts.except) continue;
+      s.emit(WS.SESSION_ENDED, {});
+      s.disconnect(true);
+    }
   }
 
   /** Removes a user's live connections from projects they just lost access to. */

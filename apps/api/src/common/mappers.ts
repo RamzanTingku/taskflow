@@ -1,4 +1,5 @@
-import type { TaskDTO, UserDTO } from "@taskflow/shared";
+import type { MeDTO, TaskDTO, UserDTO } from "@taskflow/shared";
+import { isDemo } from "./auth.guard";
 import type { Task, User } from "@prisma/client";
 
 export function initials(name: string): string {
@@ -17,6 +18,11 @@ export const userSelect = { id: true, email: true, name: true, avatarUrl: true }
 
 export function toUser(u: UserLike): UserDTO {
   return { id: u.id, email: u.email, name: u.name, initials: initials(u.name), avatarUrl: u.avatarUrl ?? null };
+}
+
+/** Only for the signed-in person themself. */
+export function toMe(u: User): MeDTO {
+  return { ...toUser(u), emailVerified: !!u.emailVerifiedAt, hasPassword: !!u.passwordHash, hasGoogle: !!u.googleId, isDemo: isDemo(u) };
 }
 
 export const taskInclude = {

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { WS, type InviteDTO, type MemberDTO, type OrgDTO, type OrgRole } from "@taskflow/shared";
 import { createHash, randomBytes } from "node:crypto";
+import { isDemo } from "../common/auth.guard";
 import { slugify, toUser } from "../common/mappers";
 import { MailService } from "../mail/mail.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -105,6 +106,9 @@ export class OrgsService {
     if (role === "OWNER") throw new BadRequestException("Invite as admin, then promote");
     if (role === "ADMIN" && actorRole !== "OWNER") throw new ForbiddenException("Only owners can invite admins");
     email = email.toLowerCase();
+    const actor = await this.prisma.user.findUniqueOrThrow({ where: { id: actorId } });
+    // Invites send email on our behalf: only from people who proved their own address.
+    if (!actor.emailVerifiedAt && !isDemo(actor)) throw new ForbiddenException("Confirm your email address before inviting people");
     const existing = await this.prisma.user.findUnique({ where: { email }, include: { orgs: { where: { orgId } } } });
     if (existing?.orgs.length) throw new ConflictException("Already a member");
 
@@ -115,13 +119,14 @@ export class OrgsService {
       include: { org: true, invitedBy: true },
     });
     const link = `${webUrl()}/invite/${token}`;
-    await this.mail.send(
+    // The shared demo account is public, so it never emails strangers: the link is shown in the app instead.
+    if (!isDemo(actor)) await this.mail.send(
       email,
       `${invite.invitedBy.name} invited you to ${invite.org.name} on TaskFlow`,
       `${invite.invitedBy.name} invited you to join ${invite.org.name} as ${role.toLowerCase()}.\n\nAccept: ${link}\n\nThe link expires in ${INVITE_DAYS} days.`,
     );
     // Someone who already has an account also gets an in-app + push notification.
-    if (existing) {
+    if (existing && !isDemo(actor)) {
       await this.notify.send([existing.id], {
         type: "INVITED",
         actorId,
@@ -149,18 +154,28 @@ export class OrgsService {
     if (!i || i.acceptedAt || i.expiresAt < new Date()) throw new NotFoundException("This invite has expired or was already used");
     if (i.email !== email.toLowerCase()) throw new ForbiddenException(`This invite is for ${i.email}`);
     await this.join(userId, i.id, i.orgId, i.role);
+    // Opening the emailed link proves the address.
+    await this.prisma.user.updateMany({ where: { id: userId, emailVerifiedAt: null }, data: { emailVerifiedAt: new Date() } });
     return { orgId: i.orgId };
   }
 
-  /** Accepts every open invite for this email (plus an explicit token). Returns how many orgs were joined. */
-  async acceptPendingInvites(userId: string, email: string, token?: string): Promise<number> {
-    const invites = await this.prisma.invite.findMany({
-      where: {
-        acceptedAt: null,
-        expiresAt: { gt: new Date() },
-        OR: [{ email: email.toLowerCase() }, ...(token ? [{ tokenHash: hash(token), email: email.toLowerCase() }] : [])],
-      },
+  /** The open invite behind a link, if it was sent to this email. Holding the link proves the inbox. */
+  async inviteFor(token: string, email: string) {
+    return this.prisma.invite.findFirst({
+      where: { tokenHash: hash(token), email: email.toLowerCase(), acceptedAt: null, expiresAt: { gt: new Date() } },
     });
+  }
+
+  /**
+   * Accepts open invites for this person. Matching by email alone is only allowed once the
+   * email is verified; otherwise anyone could sign up with an invited address and walk in.
+   * An invite link (token) sent to this email is accepted either way.
+   */
+  async acceptPendingInvites(userId: string, email: string, opts: { token?: string; verified: boolean }): Promise<number> {
+    email = email.toLowerCase();
+    const or = [...(opts.verified ? [{ email }] : []), ...(opts.token ? [{ tokenHash: hash(opts.token), email }] : [])];
+    if (!or.length) return 0;
+    const invites = await this.prisma.invite.findMany({ where: { acceptedAt: null, expiresAt: { gt: new Date() }, OR: or } });
     for (const i of invites) await this.join(userId, i.id, i.orgId, i.role);
     return invites.length;
   }

@@ -12,6 +12,7 @@ export const C = {
   hair: "#c9c2b0",
   signal: "#e2431c",
   mark: "#f1dc4a",
+  ok: "#2f6b3a",
 } as const;
 
 export const F = {

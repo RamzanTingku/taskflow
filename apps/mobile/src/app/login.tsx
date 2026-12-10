@@ -11,7 +11,7 @@ import { C, F, shadow } from "@/lib/theme";
 type Mode = "login" | "register";
 
 export default function Login() {
-  const params = useLocalSearchParams<{ invite?: string; email?: string; tab?: string }>();
+  const params = useLocalSearchParams<{ invite?: string; email?: string; tab?: string; ended?: string; deleted?: string }>();
   const insets = useSafeAreaInsets();
   const [mode, setMode] = useState<Mode>(params.tab === "register" ? "register" : "login");
   const [name, setName] = useState("");
@@ -70,6 +70,15 @@ export default function Login() {
           </Pressable>
         )}
 
+        {(params.ended || params.deleted) && (
+          <View style={st.slip} accessibilityRole="alert">
+            <Text style={st.slipTag}>SIGNED OUT</Text>
+            <Text style={st.body}>
+              {params.deleted ? "Your account was deleted." : "This session was ended from another device or your password changed."}
+            </Text>
+          </View>
+        )}
+
         <View style={st.tabs} accessibilityRole="tablist">
           {(["login", "register"] as const).map((m) => (
             <Pressable key={m} onPress={() => setMode(m)} accessibilityRole="tab" accessibilityState={{ selected: mode === m }} style={{ paddingVertical: 8, marginRight: 18 }}>
@@ -103,6 +112,11 @@ export default function Login() {
         )}
         {error && <Text style={{ fontFamily: F.monoBold, color: C.signal }}>{error}</Text>}
         <Btn label={busy ? "One moment…" : mode === "login" ? "Sign in" : "Create account"} variant="signal" onPress={submit} disabled={busy} />
+        {mode === "login" ? (
+          <Btn small variant="ghost" label="Forgot password?" onPress={() => router.push({ pathname: "/forgot", params: { email } })} style={{ alignSelf: "flex-start" }} />
+        ) : (
+          !params.invite && <Text style={{ fontFamily: F.mono, fontSize: 11, color: C.ink2 }}>We&apos;ll email a link to confirm your address.</Text>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );

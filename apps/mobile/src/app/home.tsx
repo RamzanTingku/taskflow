@@ -1,4 +1,4 @@
-import { hasOrgRole, WS, type OrgDTO, type ProjectSummaryDTO } from "@taskflow/shared";
+import { hasOrgRole, WS, type MeDTO, type OrgDTO, type ProjectSummaryDTO } from "@taskflow/shared";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -16,7 +16,7 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const { orgId, orgs, unread } = useApp();
   const socket = useSocket();
-  const me = session.get()?.user;
+  const [me, setMe] = useState<MeDTO | undefined>(session.get()?.user);
   const [projects, setProjects] = useState<ProjectSummaryDTO[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [sheet, setSheet] = useState<"project" | "org" | null>(null);
@@ -24,7 +24,10 @@ export default function Home() {
 
   const load = useCallback(async () => {
     if (!session.get()) return router.replace("/login");
-    app.setOrgs(await api<OrgDTO[]>("/orgs"));
+    const [orgList, fresh] = await Promise.all([api<OrgDTO[]>("/orgs"), api<MeDTO>("/auth/me")]);
+    app.setOrgs(orgList);
+    await session.setUser(fresh);
+    setMe(fresh);
     const id = app.get().orgId;
     setProjects(id ? await api<ProjectSummaryDTO[]>(`/orgs/${id}/projects`) : []);
   }, []);
@@ -73,6 +76,14 @@ export default function Home() {
             )}
           </Pressable>
         </View>
+
+        {me && !me.emailVerified && !me.isDemo && (
+          <Pressable onPress={() => router.push("/account")} style={st.verify} accessibilityRole="button">
+            <Text style={{ fontFamily: F.mono, fontSize: 11.5, color: C.ink, lineHeight: 17 }}>
+              <Text style={{ fontFamily: F.monoBold }}>Confirm {me.email}.</Text> Until then you can&apos;t invite people. Tap to resend the link.
+            </Text>
+          </Pressable>
+        )}
 
         <Select
           title="Organisation"
@@ -137,7 +148,7 @@ export default function Home() {
 
         <View style={{ flexDirection: "row", gap: 10 }}>
           <Btn label={isAdmin ? "People & invites" : "People"} onPress={() => router.push("/people")} style={{ flex: 1 }} />
-          <Btn label="Inbox" onPress={() => router.push("/inbox")} style={{ flex: 1 }} />
+          <Btn label="Account" onPress={() => router.push("/account")} style={{ flex: 1 }} />
         </View>
 
         {me && org && (
@@ -252,5 +263,6 @@ const st = StyleSheet.create({
   pill: { borderWidth: 1, borderColor: C.ink, paddingHorizontal: 4, fontFamily: F.mono, fontSize: 8.5, letterSpacing: 0.8, color: C.ink },
   bar: { height: 6, borderWidth: 1, borderColor: C.ink },
   empty: { borderWidth: 1.5, borderStyle: "dashed", borderColor: C.ink, padding: 18, fontFamily: F.mono, fontSize: 12, color: C.ink2, textAlign: "center" },
+  verify: { borderWidth: 1.5, borderColor: C.ink, backgroundColor: C.mark, padding: 10 },
   role: { borderWidth: 1.5, borderColor: C.ink, backgroundColor: C.card, padding: 12, gap: 10, marginTop: 8 },
 });
