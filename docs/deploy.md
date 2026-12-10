@@ -12,9 +12,17 @@ The order matters because each step needs a URL from the one before.
 
 ## 1. Neon (database)
 
-1. Create a project. Region **AWS US West 2 (Oregon)**, next to Render's `oregon`.
-2. Connection details → turn **off** "Connection pooling" and copy the connection string
-   (`postgresql://…neon.tech/neondb?sslmode=require`). That's `DATABASE_URL`.
+The repo is linked to Neon project `proud-dream-81456644` (AWS US West 2, Oregon, next to
+Render's `oregon`) with `neon init`. `.neon` and `.env.local` at the repo root are git-ignored.
+
+- `.env.local` holds `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct) for the
+  `production` branch. Refresh them with `neon env pull`.
+- For Render's `DATABASE_URL`, paste the value of **`DATABASE_URL_UNPOOLED`**: Prisma's
+  `migrate deploy` needs a direct connection.
+- Local development keeps using `apps/api/.env` (Docker Postgres), so it never touches Neon.
+
+Setting up a different project instead: create one in Oregon, turn **off** "Connection
+pooling" under Connection details, and copy that string.
 
 Migrations run automatically when the API container starts, and the demo organisation is
 seeded on first boot (`DEMO_SEED_ON_BOOT=true`).
