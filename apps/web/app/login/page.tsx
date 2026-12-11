@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import type { AuthResponse } from "@taskflow/shared";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -203,6 +204,10 @@ function Login() {
             </p>
           )}
         </form>
+        <nav className="login__legal caps" aria-label="Legal">
+          <Link href="/privacy">Privacy</Link>
+          <Link href="/terms">Terms</Link>
+        </nav>
       </section>
     </main>
   );

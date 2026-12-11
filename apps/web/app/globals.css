@@ -295,3 +295,15 @@ button { cursor: pointer; }
 .sess__meta { font-size: 11px; color: var(--ink-2); }
 .danger { border: 1.5px solid var(--signal); padding: 16px; display: grid; gap: 12px; background: var(--card); }
 .danger .section-h { border-color: var(--signal); color: var(--signal); }
+
+/* Privacy and terms pages */
+.legal { align-items: start; padding-block: 48px; }
+.legal__box { max-width: 680px; width: 100%; display: grid; gap: 12px; font-size: 13px; line-height: 1.65; }
+.legal__box h2 { font-family: var(--font-serif); font-weight: 400; font-size: 26px; margin: 14px 0 0; }
+.legal__box p, .legal__box ul { margin: 0; }
+.legal__box ul { padding-left: 18px; display: grid; gap: 6px; }
+.legal__box a { color: var(--ink); }
+.legal__nav { display: flex; gap: 18px; font-size: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.legal__nav a { color: var(--ink-2); text-decoration: none; }
+.login__legal { display: flex; gap: 14px; font-size: 10px; }
+.login__legal a { color: var(--ink-3); text-decoration: none; }
