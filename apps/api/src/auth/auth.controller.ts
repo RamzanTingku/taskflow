@@ -17,6 +17,7 @@ import {
 import { z } from "zod";
 import { CurrentUser, isDemo, NoDemo, Public, type AuthUser } from "../common/auth.guard";
 import { ZodPipe } from "../common/zod.pipe";
+import { googleClientIds } from "./google";
 import { MailService } from "../mail/mail.service";
 import { AuthService } from "./auth.service";
 
@@ -59,10 +60,10 @@ export class AuthController {
   @Public()
   @Get("providers")
   providers() {
-    const ids = (process.env.GOOGLE_CLIENT_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const ids = googleClientIds();
     return {
       google: ids.length > 0,
-      googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID || ids[0] || null,
+      googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID?.trim() || ids[0] || null,
       /** Whether this server sends email (verification, password reset, invites). */
       email: this.mail.enabled,
     };

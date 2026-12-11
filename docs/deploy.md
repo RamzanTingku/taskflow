@@ -449,9 +449,10 @@ side.
 
 ### Google sign-in
 
-Follow [google-sign-in.md](google-sign-in.md). In Google Cloud, add your Vercel URL to the
-web client's **Authorized JavaScript origins**, then set `GOOGLE_CLIENT_IDS` and
-`GOOGLE_WEB_CLIENT_ID` in Render and redeploy.
+Follow the quick start in [google-sign-in.md](google-sign-in.md#quick-start-the-live-website):
+create a Web application OAuth client in Google Cloud with your Vercel URL as an
+authorized JavaScript origin, then set `GOOGLE_WEB_CLIENT_ID` in Render and redeploy.
+Nothing changes in Vercel.
 
 ### Custom domain
 
@@ -498,7 +499,7 @@ build environment), so the app talks to production instead of `localhost`.
 | `TRUST_PROXY` | `1` | `render.yaml` |
 | `DEMO_SEED_ON_BOOT`, `DEMO_NIGHTLY_RESET` | `true` | `render.yaml` |
 | `BREVO_API_KEY` or `RESEND_API_KEY`, `MAIL_FROM` | Optional, see [Email](#email-verification-password-reset-invite-emails) | You |
-| `GOOGLE_CLIENT_IDS`, `GOOGLE_WEB_CLIENT_ID` | Optional | You |
+| `GOOGLE_WEB_CLIENT_ID` (plus `GOOGLE_CLIENT_IDS` for the mobile apps) | Optional, see [Google sign-in](#google-sign-in) | You |
 
 Render also sets `PORT` and `RENDER_EXTERNAL_URL` itself; the API uses the latter for file
 links.
