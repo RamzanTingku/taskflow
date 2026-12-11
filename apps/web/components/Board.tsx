@@ -182,11 +182,13 @@ export function Column({
   flashId: string | null;
   canEdit: boolean;
   onOpen: (id: string) => void;
-  onAdd: (columnId: string, title: string) => Promise<void>;
+  /** Resolves true when the ticket was created. */
+  onAdd: (columnId: string, title: string) => Promise<boolean>;
   onPatch: (id: string, patch: UpdateTaskInput) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id, data: { type: "column" } });
   const [title, setTitle] = useState("");
+  const [adding, setAdding] = useState(false);
   const over = column.wipLimit !== null && tasks.length > column.wipLimit;
 
   return (
@@ -219,12 +221,22 @@ export function Column({
             className="add-ticket"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!title.trim()) return;
-              await onAdd(column.id, title.trim());
-              setTitle("");
+              if (!title.trim() || adding) return;
+              setAdding(true);
+              // Keep the text if it failed, so it can be retried.
+              if (await onAdd(column.id, title.trim())) setTitle("");
+              setAdding(false);
             }}
           >
-            <input className="input" aria-label={`Add ticket to ${column.name}`} placeholder="+ Add ticket" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input
+              className="input"
+              aria-label={`Add ticket to ${column.name}`}
+              placeholder={adding ? "Adding…" : "+ Add ticket"}
+              value={title}
+              readOnly={adding}
+              aria-busy={adding}
+              onChange={(e) => setTitle(e.target.value)}
+            />
           </form>
         )}
       </div>

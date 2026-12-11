@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { AuthCard } from "@/components/AuthCard";
 import { WakeGate } from "@/components/WakeGate";
-import { api, getProviders, json } from "@/lib/api";
+import { api, errorMessage, getProviders, json } from "@/lib/api";
 
 export default function ForgotPage() {
   const [sent, setSent] = useState<string | null>(null);
@@ -22,7 +22,7 @@ export default function ForgotPage() {
       await api("/auth/forgot-password", { method: "POST", ...json({ email }) }, false);
       setSent(email);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -50,7 +50,7 @@ export default function ForgotPage() {
               <input id="email" name="email" type="email" className="input" required autoComplete="email" autoFocus />
             </div>
             {err && <div className="err" role="alert">{err}</div>}
-            <button className="btn btn--signal" disabled={busy}>
+            <button className="btn btn--signal" disabled={busy} aria-busy={busy}>
               {busy ? "Sending…" : "Send reset link"}
             </button>
           </form>

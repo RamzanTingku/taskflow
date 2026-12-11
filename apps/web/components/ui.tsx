@@ -1,5 +1,6 @@
 "use client";
 import type { UserDTO } from "@taskflow/shared";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import {
   createContext,
@@ -8,9 +9,11 @@ import {
   useEffect,
   useRef,
   useState,
+  type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { ApiError, errorMessage } from "@/lib/api";
 
 // ---------- Dropdown ----------
 const CloseCtx = createContext<() => void>(() => {});
@@ -219,14 +222,15 @@ export function Toasts({ children }: { children: ReactNode }) {
   const push = useCallback((text: ReactNode, opts: { err?: boolean; action?: Toast["action"] } = {}) => {
     const id = Date.now() + Math.random();
     setList((l) => [...l.slice(-2), { id, text, ...opts }]);
-    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), opts.action ? 6000 : 3800);
+    // Errors stay longer: they're usually longer, and need reading.
+    setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), opts.action || opts.err ? 6500 : 3800);
   }, []);
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="toasts" role="status" aria-live="polite">
+      <div className="toasts" aria-live="polite">
         {list.map((t) => (
-          <div key={t.id} className={`toast${t.err ? " toast--err" : ""}`}>
+          <div key={t.id} className={`toast${t.err ? " toast--err" : ""}`} role={t.err ? "alert" : "status"}>
             <span>{t.text}</span>
             {t.action && (
               <button
@@ -261,3 +265,159 @@ export const ROLE_COPY: Record<string, string> = {
   MEMBER: "Edit tickets in shared projects, and in private ones you're added to.",
   VIEWER: "Read shared projects. Can't move or edit tickets.",
 };
+
+// ---------- Loading and errors ----------
+
+/** Three columns filling in turn, like the TaskFlow mark. */
+export function Spinner({ size = "" }: { size?: "" | "lg" }) {
+  return (
+    <span className={`spinner${size ? ` spinner--${size}` : ""}`} aria-hidden>
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
+/**
+ * Placeholder while something loads. Waits a moment before showing, so fast loads don't flash.
+ * `page` centres it in the viewport.
+ */
+export function Loading({ label = "Loading", page = false }: { label?: string; page?: boolean }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShow(true), 180);
+    return () => clearTimeout(t);
+  }, []);
+  const body = show && (
+    <div className="loading" role="status">
+      <Spinner size={page ? "lg" : ""} />
+      <span className="caps dim">{label}…</span>
+    </div>
+  );
+  return page ? <div className="center">{body}</div> : body || null;
+}
+
+/**
+ * Something failed to load: says what happened and offers to try again.
+ * `inline` fits inside a section instead of taking the page.
+ */
+export function ErrorPanel({
+  error,
+  onRetry,
+  title,
+  back,
+  inline = false,
+}: {
+  error: unknown;
+  onRetry?: () => Promise<unknown> | void;
+  title?: string;
+  back?: { href: string; label: string } | null;
+  inline?: boolean;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  const status = error instanceof ApiError ? error.status : 0;
+  const tag = status === 0 ? "No answer" : `Error ${status}`;
+  const heading =
+    title ?? (status === 0 ? "Can't reach the server" : status === 404 ? "Not on file" : status === 403 ? "Not allowed" : "Something went wrong");
+  const retry =
+    onRetry &&
+    (async () => {
+      setRetrying(true);
+      try {
+        await onRetry();
+      } finally {
+        setRetrying(false);
+      }
+    });
+  const link = back === undefined ? { href: "/", label: "Back to your projects" } : back;
+  const box = (
+    <div className={inline ? "error-inline" : "wake__box error-box"} role="alert">
+      {!inline && <div className="caps dim">{tag}</div>}
+      {inline ? <b>{heading}</b> : <h1 className="title" style={{ fontSize: 40, margin: 0 }}>{heading}</h1>}
+      <p style={{ margin: 0 }}>{errorMessage(error)}</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {retry && (
+          <button className={`btn ${inline ? "btn--sm" : "btn--ink"}`} onClick={() => void retry()} disabled={retrying} aria-busy={retrying}>
+            {retrying ? "Trying…" : "Try again"}
+          </button>
+        )}
+        {link && !inline && (
+          <Link className="btn btn--ghost" href={link.href}>
+            {link.label}
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+  return inline ? box : <div className="center">{box}</div>;
+}
+
+/**
+ * Runs an action from a button: tracks which one is busy, and turns any failure into an error
+ * toast instead of an unhandled rejection. Returns undefined when the action failed.
+ */
+export function useAction() {
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  const run = useCallback(
+    async <T,>(key: string, fn: () => Promise<T>, opts: { ok?: ReactNode } = {}): Promise<T | undefined> => {
+      setBusy(key);
+      try {
+        const r = await fn();
+        if (opts.ok) toast(opts.ok);
+        return r;
+      } catch (e) {
+        toast(errorMessage(e), { err: true });
+        return undefined;
+      } finally {
+        setBusy((b) => (b === key ? null : b));
+      }
+    },
+    [toast],
+  );
+  return { run, busy };
+}
+
+/** Loads data for a page: state, error and a reload that keeps old data on screen. */
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const load = useCallback(fn, deps);
+  const reload = useCallback(async () => {
+    try {
+      const d = await load();
+      setData(d);
+      setError(null);
+      return d;
+    } catch (e) {
+      setError(e);
+      return null;
+    }
+  }, [load]);
+  return { data, setData, error, reload };
+}
+
+// ---------- Password field ----------
+
+/** A password input with a Show/Hide button, so people can check what they typed. */
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [shown, setShown] = useState(false);
+  return (
+    <span className="pw">
+      <input {...props} type={shown ? "text" : "password"} className={props.className ?? "input"} spellCheck={false} autoCapitalize="off" />
+      <button
+        type="button"
+        className="pw__toggle caps"
+        onClick={() => setShown((v) => !v)}
+        aria-label={shown ? "Hide password" : "Show password"}
+        aria-pressed={shown}
+        aria-controls={props.id}
+        disabled={props.disabled}
+      >
+        {shown ? "Hide" : "Show"}
+      </button>
+    </span>
+  );
+}

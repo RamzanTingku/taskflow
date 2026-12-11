@@ -4,19 +4,29 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Shell, Topbar, useApp } from "@/components/Shell";
-import { Avatar, Chev, Dropdown, MenuHead, MenuItem, Modal, useToast } from "@/components/ui";
-import { api, json, session } from "@/lib/api";
+import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, Modal, useToast } from "@/components/ui";
+import { api, errorMessage, json, session } from "@/lib/api";
 
 export default function ProjectSettingsPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const router = useRouter();
   const [project, setProject] = useState<ProjectDTO | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const load = useCallback(async () => setProject(await api<ProjectDTO>(`/projects/${projectId}`)), [projectId]);
+  const first = useCallback(async () => {
+    try {
+      await load();
+      setError(null);
+    } catch (e) {
+      setError(e);
+    }
+  }, [load]);
   useEffect(() => {
     if (!session.get()) router.replace("/login");
-    else load().catch(() => router.replace("/"));
-  }, [load, router]);
-  if (!project) return null;
+    else void first();
+  }, [first, router]);
+  if (error) return <ErrorPanel error={error} onRetry={first} />;
+  if (!project) return <Loading page label="Loading project settings" />;
   return (
     <Shell orgId={project.orgId} projectId={project.id}>
       <Settings project={project} reload={load} />
@@ -34,6 +44,7 @@ function Settings({ project, reload }: { project: ProjectDTO; reload: () => Prom
   const [name, setName] = useState(project.name);
   const [confirm, setConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   if (!project.access.canManage)
     return (
@@ -48,7 +59,7 @@ function Settings({ project, reload }: { project: ProjectDTO; reload: () => Prom
       toast(msg);
       await Promise.all([reload(), refresh()]);
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
     }
   }
 
@@ -58,7 +69,7 @@ function Settings({ project, reload }: { project: ProjectDTO; reload: () => Prom
       toast(role ? `${m.user.name}: project ${role.toLowerCase()}` : `${m.user.name}: back to their org role`);
       await reload();
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
     }
   }
 
@@ -240,14 +251,21 @@ function Settings({ project, reload }: { project: ProjectDTO; reload: () => Prom
               </button>
               <button
                 className="btn btn--signal"
-                disabled={confirm !== project.key}
+                disabled={confirm !== project.key || removing}
+                aria-busy={removing}
                 onClick={async () => {
-                  await api(`/projects/${project.id}`, { method: "DELETE" });
-                  await refresh();
-                  router.replace(`/o/${project.orgId}`);
+                  setRemoving(true);
+                  try {
+                    await api(`/projects/${project.id}`, { method: "DELETE" });
+                    await refresh();
+                    router.replace(`/o/${project.orgId}`);
+                  } catch (e) {
+                    toast(errorMessage(e), { err: true });
+                    setRemoving(false);
+                  }
                 }}
               >
-                Delete for everyone
+                {removing ? "Deleting…" : "Delete for everyone"}
               </button>
             </>
           }

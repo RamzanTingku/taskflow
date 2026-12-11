@@ -31,8 +31,8 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { AssigneeMenu, Column, PRIO_LABEL, TicketCard } from "@/components/Board";
 import { Shell, Topbar, useApp } from "@/components/Shell";
 import { TicketDrawer } from "@/components/TicketDrawer";
-import { Avatar, Chev, Dropdown, MenuHead, MenuItem, MenuSep, Modal, Toasts, useToast } from "@/components/ui";
-import { ApiError, api, json, session } from "@/lib/api";
+import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, MenuSep, Modal, Toasts, useToast } from "@/components/ui";
+import { ApiError, api, errorMessage, json, session } from "@/lib/api";
 
 const byPos = (a: TaskDTO, b: TaskDTO) => a.position - b.position;
 
@@ -50,12 +50,15 @@ function Loader() {
   const router = useRouter();
   const [project, setProject] = useState<ProjectDTO | null>(null);
   const [missing, setMissing] = useState(false);
+  const [error, setError] = useState<unknown>(null);
 
   const load = useCallback(async () => {
     try {
       setProject(await api<ProjectDTO>(`/projects/${projectId}`));
+      setError(null);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setMissing(true);
+      if (e instanceof ApiError && (e.status === 404 || e.status === 403)) setMissing(true);
+      else setError(e);
     }
   }, [projectId]);
 
@@ -79,7 +82,8 @@ function Loader() {
         </div>
       </Toasts>
     );
-  if (!project) return null;
+  if (error) return <ErrorPanel error={error} onRetry={load} />;
+  if (!project) return <Loading page label="Loading board" />;
   return (
     <Shell orgId={project.orgId} projectId={project.id}>
       <BoardView initial={project} />
@@ -242,7 +246,7 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
       const saved = await api<TaskDTO>(`/tasks/${tid}/move`, { method: "POST", ...json({ columnId, afterTaskId }) });
       setTasks((ts) => ts.map((t) => (t.id === tid ? saved : t)));
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
       void refetch(); // server rejected the move: resync
     }
   }
@@ -253,12 +257,15 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
     await move(tid, columnId, last?.id ?? null, null);
   }
 
-  async function addTask(columnId: string, title: string, extra: UpdateTaskInput = {}) {
+  /** Returns whether it was created, so forms keep what was typed when it wasn't. */
+  async function addTask(columnId: string, title: string, extra: UpdateTaskInput = {}): Promise<boolean> {
     try {
       const t = await api<TaskDTO>(`/projects/${id}/tasks`, { method: "POST", ...json({ columnId, title, ...extra }) });
       setTasks((ts) => (ts.some((x) => x.id === t.id) ? ts : [...ts, t]));
+      return true;
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
+      return false;
     }
   }
 
@@ -271,7 +278,7 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
       setTasks((ts) => ts.map((x) => (x.id === tid ? t : x)));
     } catch (e) {
       if (before) setTasks((ts) => ts.map((x) => (x.id === tid ? before : x)));
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
     }
   }
 
@@ -447,8 +454,7 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
           project={project}
           onClose={() => setCreating(false)}
           onCreate={async (columnId, title, extra) => {
-            await addTask(columnId, title, extra);
-            setCreating(false);
+            if (await addTask(columnId, title, extra)) setCreating(false);
           }}
         />
       )}
@@ -459,6 +465,7 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
 function AddColumn({ projectId }: { projectId: string }) {
   const [name, setName] = useState("");
   const [wip, setWip] = useState("");
+  const [busy, setBusy] = useState(false);
   const toast = useToast();
   return (
     <section className="col" style={{ background: "transparent" }}>
@@ -467,21 +474,24 @@ function AddColumn({ projectId }: { projectId: string }) {
         style={{ gap: 8 }}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!name.trim()) return;
+          if (!name.trim() || busy) return;
+          setBusy(true);
           try {
             await api(`/projects/${projectId}/columns`, { method: "POST", ...json({ name: name.trim(), wipLimit: wip ? Number(wip) : null }) });
             setName("");
             setWip("");
           } catch (x) {
-            toast((x as Error).message, { err: true });
+            toast(errorMessage(x), { err: true });
+          } finally {
+            setBusy(false);
           }
         }}
       >
         <span className="caps dim">New column</span>
         <input className="input" placeholder="Name, e.g. QA" value={name} onChange={(e) => setName(e.target.value)} />
         <input className="input" placeholder="WIP limit (optional)" inputMode="numeric" value={wip} onChange={(e) => setWip(e.target.value.replace(/\D/g, ""))} />
-        <button className="btn btn--dashed btn--sm" disabled={!name.trim()}>
-          + Add column
+        <button className="btn btn--dashed btn--sm" disabled={!name.trim() || busy} aria-busy={busy}>
+          {busy ? "Adding…" : "+ Add column"}
         </button>
       </form>
     </section>
@@ -497,6 +507,7 @@ function NewTicketModal({
   onClose: () => void;
   onCreate: (columnId: string, title: string, extra: UpdateTaskInput) => Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState("");
   const [columnId, setColumnId] = useState(project.columns[0]?.id ?? "");
   const [priority, setPriority] = useState<Priority>("MEDIUM");
@@ -509,9 +520,15 @@ function NewTicketModal({
     <Modal title="New ticket" onClose={onClose}>
       <form
         style={{ display: "grid", gap: 16 }}
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (title.trim()) void onCreate(columnId, title.trim(), { priority, assigneeId, description });
+          if (!title.trim() || busy) return;
+          setBusy(true);
+          try {
+            await onCreate(columnId, title.trim(), { priority, assigneeId, description });
+          } finally {
+            setBusy(false);
+          }
         }}
       >
         <div className="field">
@@ -552,7 +569,9 @@ function NewTicketModal({
           <button type="button" className="btn btn--ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn--signal">Create ticket</button>
+          <button className="btn btn--signal" disabled={busy} aria-busy={busy}>
+            {busy ? "Creating…" : "Create ticket"}
+          </button>
         </div>
       </form>
     </Modal>

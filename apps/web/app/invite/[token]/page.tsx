@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { ErrorPanel, Loading } from "@/components/ui";
 import { WakeGate } from "@/components/WakeGate";
-import { api, session, signOut } from "@/lib/api";
+import { api, ApiError, errorMessage, session, signOut } from "@/lib/api";
 
 type Preview = { orgName: string; email: string; role: string; invitedBy: string };
 
@@ -21,11 +22,25 @@ function Invite() {
   const [inv, setInv] = useState<Preview | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const me = typeof window !== "undefined" ? session.get()?.user : undefined;
 
-  useEffect(() => {
-    api<Preview>(`/invites/${token}`).then(setInv, (e) => setErr((e as Error).message));
+  const load = useCallback(async () => {
+    try {
+      setInv(await api<Preview>(`/invites/${token}`));
+      setLoadError(null);
+    } catch (e) {
+      // Only a 404 means the link itself is bad; anything else is worth retrying.
+      if (e instanceof ApiError && e.status === 404) setErr(errorMessage(e));
+      else setLoadError(e);
+    }
   }, [token]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (loadError) return <ErrorPanel error={loadError} onRetry={load} back={null} />;
+  if (!inv && !err) return <Loading page label="Opening your invitation" />;
 
   async function accept() {
     setBusy(true);
@@ -33,7 +48,7 @@ function Invite() {
       const { orgId } = await api<{ orgId: string }>(`/invites/${token}/accept`, { method: "POST" });
       router.replace(`/o/${orgId}`);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorMessage(e));
       setBusy(false);
     }
   }
@@ -64,7 +79,7 @@ function Invite() {
             </p>
             {err && <div className="err">{err}</div>}
             {me && me.email === inv.email && (
-              <button className="btn btn--signal" onClick={() => void accept()} disabled={busy}>
+              <button className="btn btn--signal" onClick={() => void accept()} disabled={busy} aria-busy={busy}>
                 Accept and open {inv.orgName}
               </button>
             )}

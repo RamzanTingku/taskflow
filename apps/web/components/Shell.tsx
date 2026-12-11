@@ -10,12 +10,12 @@ import {
 } from "@taskflow/shared";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Socket } from "socket.io-client";
-import { api, getProviders, json, session, signOut } from "@/lib/api";
+import { api, ApiError, errorMessage, getProviders, json, session, signOut } from "@/lib/api";
 import { disablePush, enablePush, pushState, registerWorker, type PushState } from "@/lib/push";
 import { useSocket } from "@/lib/useSocket";
-import { Avatar, Chev, Dropdown, MenuHead, MenuItem, MenuSep, Modal, ROLE_COPY, timeAgo, Toasts, useToast } from "./ui";
+import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, MenuSep, Modal, ROLE_COPY, timeAgo, Toasts, useToast } from "./ui";
 import { WakeGate } from "./WakeGate";
 
 interface AppCtx {
@@ -54,27 +54,43 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
   const [members, setMembers] = useState<MemberDTO[]>([]);
   const [modal, setModal] = useState<"org" | "project" | null>(null);
   const [mailOn, setMailOn] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const readyRef = useRef(false);
   useEffect(() => {
     void getProviders().then((p) => setMailOn(p.email));
   }, []);
   const socket = useSocket();
 
+  /**
+   * Loads the organisations, this org's projects and people. Never throws: the first load shows
+   * an error page with a retry; later refreshes keep what's on screen and show a toast.
+   */
   const refresh = useCallback(async () => {
-    const [os, ps, ms] = await Promise.all([
-      api<OrgDTO[]>("/orgs"),
-      api<ProjectSummaryDTO[]>(`/orgs/${orgId}/projects`).catch(() => null),
-      api<MemberDTO[]>(`/orgs/${orgId}/members`).catch(() => []),
-    ]);
-    setOrgs(os);
-    if (!ps) {
-      // Removed from this organisation (or never in it).
-      localStorage.removeItem(LAST_ORG);
-      router.replace("/");
-      return;
+    try {
+      const [os, ps, ms] = await Promise.all([
+        api<OrgDTO[]>("/orgs"),
+        api<ProjectSummaryDTO[]>(`/orgs/${orgId}/projects`),
+        api<MemberDTO[]>(`/orgs/${orgId}/members`),
+      ]);
+      setOrgs(os);
+      setProjects(ps);
+      setMembers(ms);
+      setLoadError(null);
+      readyRef.current = true;
+      setReady(true);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+        // Removed from this organisation (or never in it): go to one we're still in.
+        localStorage.removeItem(LAST_ORG);
+        router.replace("/");
+      } else if (readyRef.current) {
+        toast(errorMessage(e), { err: true });
+      } else {
+        setLoadError(e);
+      }
     }
-    setProjects(ps);
-    setMembers(ms);
-  }, [orgId, router]);
+  }, [orgId, router, toast]);
 
   useEffect(() => {
     const s = session.get();
@@ -103,7 +119,8 @@ function ShellInner({ orgId, projectId, children }: { orgId: string; projectId?:
     };
   }, [socket, refresh]);
 
-  if (!me) return null;
+  if (loadError && !ready) return <ErrorPanel error={loadError} onRetry={refresh} back={null} />;
+  if (!me || !ready) return <Loading page label="Loading workspace" />;
   const org = orgs.find((o) => o.id === orgId) ?? null;
   const ctx: AppCtx = { me, socket, orgs, org, projects, members, refresh, newProject: () => setModal("project") };
 
@@ -293,9 +310,13 @@ function Bell() {
   const [push, setPush] = useState<PushState | null>(null);
 
   const load = useCallback(async () => {
-    const r = await api<{ unread: number; items: NotificationDTO[] }>("/notifications");
-    setItems(r.items);
-    setUnread(r.unread);
+    try {
+      const r = await api<{ unread: number; items: NotificationDTO[] }>("/notifications");
+      setItems(r.items);
+      setUnread(r.unread);
+    } catch {
+      // The inbox isn't essential: leave it as it was and try again on the next refresh.
+    }
   }, []);
 
   useEffect(() => {
@@ -306,7 +327,7 @@ function Bell() {
   const go = useCallback(
     (n: NotificationDTO) => {
       if (!n.readAt) {
-        void api(`/notifications/${n.id}/read`, { method: "POST" });
+        void api(`/notifications/${n.id}/read`, { method: "POST" }).catch(() => {});
         setItems((l) => l.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)));
         setUnread((u) => Math.max(0, u - 1));
       }
@@ -332,7 +353,7 @@ function Bell() {
     try {
       setPush(push === "on" ? await disablePush() : await enablePush());
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
     }
   }
 
@@ -364,9 +385,13 @@ function Bell() {
           <button
             className="btn btn--ghost btn--sm"
             onClick={async () => {
-              await api("/notifications/read", { method: "POST" });
-              setUnread(0);
-              setItems((l) => l.map((x) => ({ ...x, readAt: x.readAt ?? new Date().toISOString() })));
+              try {
+                await api("/notifications/read", { method: "POST" });
+                setUnread(0);
+                setItems((l) => l.map((x) => ({ ...x, readAt: x.readAt ?? new Date().toISOString() })));
+              } catch (e) {
+                toast(errorMessage(e), { err: true });
+              }
             }}
           >
             Mark all read
@@ -402,7 +427,12 @@ function Bell() {
       )}
       <MenuItem
         onSelect={async () => {
-          await api("/push/test", { method: "POST" });
+          try {
+            await api("/push/test", { method: "POST" });
+            toast("Test notification sent");
+          } catch (e) {
+            toast(errorMessage(e), { err: true });
+          }
         }}
       >
         Send me a test notification
@@ -416,14 +446,19 @@ function NewOrgModal({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    setBusy(true);
+    setErr("");
     try {
       const o = await api<OrgDTO>("/orgs", { method: "POST", ...json({ name }) });
       router.push(`/o/${o.id}`);
       onClose();
     } catch (x) {
-      setErr((x as Error).message);
+      setErr(errorMessage(x));
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -436,12 +471,18 @@ function NewOrgModal({ onClose }: { onClose: () => void }) {
           <label htmlFor="org-name">Name</label>
           <input id="org-name" className="input" autoFocus required value={name} onChange={(e) => setName(e.target.value)} placeholder="Northwind Studio" />
         </div>
-        {err && <div className="err">{err}</div>}
+        {err && (
+          <div className="err" role="alert">
+            {err}
+          </div>
+        )}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn--ink">Create organisation</button>
+          <button className="btn btn--ink" disabled={busy} aria-busy={busy}>
+            {busy ? "Creating…" : "Create organisation"}
+          </button>
         </div>
       </form>
     </Modal>
@@ -457,15 +498,20 @@ export function NewProjectModal({ orgId, onClose, onCreated }: { orgId: string; 
   const [visibility, setVisibility] = useState<"ORG" | "PRIVATE">("ORG");
   const [color, setColor] = useState(SWATCHES[0]!);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const autoKey = name.replace(/[^A-Za-z ]/g, "").split(/\s+/).filter(Boolean).map((w) => w[0]).join("").toUpperCase().slice(0, 4) || name.slice(0, 3).toUpperCase();
   const k = keyTouched ? key : autoKey.length >= 2 ? autoKey : (autoKey + "XX").slice(0, 2);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    setBusy(true);
+    setErr("");
     try {
       onCreated(await api<ProjectSummaryDTO>(`/orgs/${orgId}/projects`, { method: "POST", ...json({ name, key: k, visibility, color }) }));
     } catch (x) {
-      setErr((x as Error).message);
+      setErr(errorMessage(x));
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -521,12 +567,18 @@ export function NewProjectModal({ orgId, onClose, onCreated }: { orgId: string; 
             ))}
           </div>
         </div>
-        {err && <div className="err">{err}</div>}
+        {err && (
+          <div className="err" role="alert">
+            {err}
+          </div>
+        )}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn--ink">Create project</button>
+          <button className="btn btn--ink" disabled={busy} aria-busy={busy}>
+            {busy ? "Creating…" : "Create project"}
+          </button>
         </div>
       </form>
     </Modal>

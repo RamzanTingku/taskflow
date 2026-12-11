@@ -1,10 +1,11 @@
 "use client";
+import { PasswordInput } from "@/components/ui";
 import Link from "next/link";
 import type { AuthResponse } from "@taskflow/shared";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { WakeGate } from "@/components/WakeGate";
-import { api, json, session } from "@/lib/api";
+import { api, errorMessage, json, session } from "@/lib/api";
 
 type Mode = "login" | "register";
 type GoogleId = {
@@ -51,7 +52,7 @@ function Login() {
       session.set(res);
       router.replace(next && next.startsWith("/") ? next : "/");
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorMessage(e));
       setBusy(false);
     }
   }
@@ -121,7 +122,7 @@ function Login() {
               Just looking around?
             </div>
             <span className="dim">Open the seeded Atlas Labs organisation as an admin. Resets nightly.</span>
-            <button className="btn btn--ink" style={{ justifySelf: "start" }} disabled={busy} onClick={() => void go("/auth/demo")}>
+            <button className="btn btn--ink" style={{ justifySelf: "start" }} disabled={busy} aria-busy={busy} onClick={() => void go("/auth/demo")}>
               Enter the demo →
             </button>
           </div>
@@ -174,11 +175,9 @@ function Login() {
                 </a>
               )}
             </label>
-            <input
+            <PasswordInput
               id="password"
               name="password"
-              type="password"
-              className="input"
               required
               minLength={mode === "register" ? 8 : 1}
               autoComplete={mode === "login" ? "current-password" : "new-password"}
@@ -195,7 +194,7 @@ function Login() {
               {error}
             </div>
           )}
-          <button className="btn btn--signal" disabled={busy}>
+          <button className="btn btn--signal" disabled={busy} aria-busy={busy}>
             {busy ? "One moment…" : mode === "login" ? "Sign in" : "Create account"}
           </button>
           {mode === "register" && !invite && (

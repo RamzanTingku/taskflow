@@ -14,10 +14,10 @@ import {
 } from "@taskflow/shared";
 import { Fragment, useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { Socket } from "socket.io-client";
-import { api, json, upload } from "@/lib/api";
+import { api, errorMessage, json, upload } from "@/lib/api";
 import { AssigneeMenu, PRIO_LABEL } from "./Board";
 import { CameraModal } from "./Camera";
-import { Avatar, Chev, Dropdown, MenuHead, MenuItem, Modal, timeAgo, useToast } from "./ui";
+import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, Modal, timeAgo, useToast } from "./ui";
 
 const ACCEPT = "image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.md,.zip,.json";
 type Upload = { id: string; name: string; pct: number };
@@ -42,6 +42,8 @@ export function TicketDrawer({
   const toast = useToast();
   const canEdit = project.access.canEdit;
   const [detail, setDetail] = useState<{ comments: CommentDTO[]; attachments: AttachmentDTO[] } | null>(null);
+  const [detailError, setDetailError] = useState<unknown>(null);
+  const [deleting, setDeleting] = useState(false);
   const [title, setTitle] = useState(task.title);
   const [desc, setDesc] = useState(task.description);
   const [labels, setLabels] = useState(task.labels.join(", "));
@@ -59,11 +61,17 @@ export function TicketDrawer({
   useEffect(() => setLabels(task.labels.join(", ")), [task.labels]);
 
   const load = useCallback(async () => {
-    const d = await api<TaskDetailDTO>(`/tasks/${task.id}`);
-    setDetail({ comments: d.comments, attachments: d.attachments });
+    try {
+      const d = await api<TaskDetailDTO>(`/tasks/${task.id}`);
+      setDetail({ comments: d.comments, attachments: d.attachments });
+      setDetailError(null);
+    } catch (e) {
+      setDetailError(e);
+    }
   }, [task.id]);
   useEffect(() => {
     setDetail(null);
+    setDetailError(null);
     void load();
   }, [load]);
 
@@ -105,7 +113,7 @@ export function TicketDrawer({
         );
         setDetail((d) => (d && !d.attachments.some((x) => x.id === a.id) ? { ...d, attachments: [...d.attachments, a] } : d));
       } catch (e) {
-        toast(`${f.name}: ${(e as Error).message}`, { err: true });
+        toast(`${f.name}: ${errorMessage(e)}`, { err: true });
       } finally {
         setUploads((u) => u.filter((x) => x.id !== id));
       }
@@ -127,7 +135,22 @@ export function TicketDrawer({
 
   async function removeFile(a: AttachmentDTO) {
     setDetail((d) => d && { ...d, attachments: d.attachments.filter((x) => x.id !== a.id) });
-    await api(`/attachments/${a.id}`, { method: "DELETE" }).catch(() => load());
+    try {
+      await api(`/attachments/${a.id}`, { method: "DELETE" });
+    } catch (e) {
+      toast(`${a.name} wasn't deleted: ${errorMessage(e)}`, { err: true });
+      void load(); // put it back
+    }
+  }
+
+  async function deleteTicket() {
+    setDeleting(true);
+    try {
+      await onDelete(); // closes the drawer when it works
+    } catch (e) {
+      toast(errorMessage(e), { err: true });
+      setDeleting(false);
+    }
   }
 
   const column = project.columns.find((c) => c.id === task.columnId);
@@ -313,6 +336,8 @@ export function TicketDrawer({
                 ))}
               </div>
             )}
+            {!detail && !detailError && <Loading label="Loading attachments and comments" />}
+            {detailError != null && <ErrorPanel inline error={detailError} title="Couldn't load attachments and comments" onRetry={load} />}
             <div className="files">
               {detail?.attachments.map((a) => (
                 <div key={a.id} className="file">
@@ -386,8 +411,8 @@ export function TicketDrawer({
               <button className="btn btn--ghost" onClick={() => setConfirmDel(false)}>
                 Keep it
               </button>
-              <button className="btn btn--signal" onClick={() => void onDelete()}>
-                Delete {ticketRef(project.key, task.number)}
+              <button className="btn btn--signal" onClick={() => void deleteTicket()} disabled={deleting} aria-busy={deleting}>
+                {deleting ? "Deleting…" : `Delete ${ticketRef(project.key, task.number)}`}
               </button>
             </>
           }
@@ -423,6 +448,7 @@ function CommentBox({ taskId, project, onPosted }: { taskId: string; project: Pr
   const [query, setQuery] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
   const ref = useRef<HTMLTextAreaElement>(null);
   const handle = (name: string) => name.split(" ")[0]!;
   const matches =
@@ -455,6 +481,8 @@ function CommentBox({ taskId, project, onPosted }: { taskId: string; project: Pr
     try {
       onPosted(await api<CommentDTO>(`/tasks/${taskId}/comments`, { method: "POST", ...json({ body: body.trim() }) }));
       setBody("");
+    } catch (e) {
+      toast(errorMessage(e), { err: true }); // the text stays in the box to retry
     } finally {
       setBusy(false);
     }
@@ -510,8 +538,8 @@ function CommentBox({ taskId, project, onPosted }: { taskId: string; project: Pr
         </div>
       )}
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
-        <button className="btn btn--ink btn--sm" onClick={() => void post()} disabled={!body.trim() || busy}>
-          Post comment
+        <button className="btn btn--ink btn--sm" onClick={() => void post()} disabled={!body.trim() || busy} aria-busy={busy}>
+          {busy ? "Posting…" : "Post comment"}
         </button>
       </div>
     </div>

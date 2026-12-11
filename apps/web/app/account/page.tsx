@@ -3,9 +3,9 @@ import type { MeDTO, SessionDTO } from "@taskflow/shared";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { Avatar, timeAgo } from "@/components/ui";
+import { Avatar, ErrorPanel, Loading, PasswordInput, timeAgo } from "@/components/ui";
 import { WakeGate } from "@/components/WakeGate";
-import { api, ApiError, getProviders, json, session, signOut } from "@/lib/api";
+import { api, ApiError, errorMessage, getProviders, json, session, signOut } from "@/lib/api";
 
 export default function AccountPage() {
   return (
@@ -18,23 +18,39 @@ export default function AccountPage() {
 }
 
 type Note = { ok?: string; err?: string };
-const fail = (e: unknown): Note => ({ err: (e as Error).message });
+const fail = (e: unknown): Note => ({ err: errorMessage(e) });
 
 function Account() {
   const router = useRouter();
   const params = useSearchParams();
   const [me, setMe] = useState<MeDTO | null>(null);
   const [sessions, setSessions] = useState<SessionDTO[]>([]);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  /** Which action is running, to show it on its button. */
+  const [busy, setBusy] = useState<string | null>(null);
+  const track = async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    try {
+      await fn();
+    } finally {
+      setBusy((b) => (b === key ? null : b));
+    }
+  };
   const [notes, setNotes] = useState<Record<string, Note>>(params.get("reset") ? { password: { ok: "Password saved. Every other device was signed out." } } : {});
   const note = (k: string, n: Note) => setNotes((x) => ({ ...x, [k]: n }));
   const [back, setBack] = useState("/");
   const [mailOn, setMailOn] = useState(false);
 
   const load = useCallback(async () => {
-    const [m, s] = await Promise.all([api<MeDTO>("/auth/me"), api<SessionDTO[]>("/auth/sessions")]);
-    session.setUser(m);
-    setMe(m);
-    setSessions(s);
+    try {
+      const [m, s] = await Promise.all([api<MeDTO>("/auth/me"), api<SessionDTO[]>("/auth/sessions")]);
+      session.setUser(m);
+      setMe(m);
+      setSessions(s);
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e);
+    }
   }, []);
 
   useEffect(() => {
@@ -48,78 +64,91 @@ function Account() {
     void getProviders().then((p) => setMailOn(p.email));
   }, [load, router]);
 
-  if (!me) return null;
+  if (loadError && !me) return <ErrorPanel error={loadError} onRetry={load} back={{ href: back, label: "Back to TaskFlow" }} />;
+  if (!me) return <Loading page label="Loading your account" />;
   const demo = me.isDemo;
 
   async function saveName(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const name = String(new FormData(e.currentTarget).get("name")).trim();
-    try {
-      const m = await api<MeDTO>("/auth/me", { method: "PATCH", ...json({ name }) });
-      session.setUser(m);
-      setMe(m);
-      note("profile", { ok: "Name saved" });
-    } catch (e) {
-      note("profile", fail(e));
-    }
+    await track("profile", async () => {
+      e.preventDefault();
+      const name = String(new FormData(e.currentTarget).get("name")).trim();
+      try {
+        const m = await api<MeDTO>("/auth/me", { method: "PATCH", ...json({ name }) });
+        session.setUser(m);
+        setMe(m);
+        note("profile", { ok: "Name saved" });
+      } catch (e) {
+        note("profile", fail(e));
+      }
+    });
   }
 
   async function resend() {
-    try {
-      await api("/auth/verify-email/send", { method: "POST" });
-      note("email", { ok: `Link sent to ${me!.email}. It works for 48 hours.` });
-    } catch (e) {
-      note("email", fail(e));
-    }
+    await track("email", async () => {
+      try {
+        await api("/auth/verify-email/send", { method: "POST" });
+        note("email", { ok: `Link sent to ${me!.email}. It works for 48 hours.` });
+      } catch (e) {
+        note("email", fail(e));
+      }
+    });
   }
 
   async function changePassword(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const f = new FormData(form);
-    const newPassword = String(f.get("new"));
-    if (newPassword !== f.get("confirm")) return note("password", { err: "The new passwords don't match" });
-    try {
-      await api("/auth/password", { method: "POST", ...json({ currentPassword: f.get("current") || undefined, newPassword }) });
-      form.reset();
-      note("password", { ok: me!.hasPassword ? "Password changed. Your other devices were signed out." : "Password added. You can now sign in with email too." });
-      await load();
-    } catch (e) {
-      note("password", fail(e));
-    }
+    await track("password", async () => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const f = new FormData(form);
+      const newPassword = String(f.get("new"));
+      if (newPassword !== f.get("confirm")) return note("password", { err: "The new passwords don't match" });
+      try {
+        await api("/auth/password", { method: "POST", ...json({ currentPassword: f.get("current") || undefined, newPassword }) });
+        form.reset();
+        note("password", { ok: me!.hasPassword ? "Password changed. Your other devices were signed out." : "Password added. You can now sign in with email too." });
+        await load();
+      } catch (e) {
+        note("password", fail(e));
+      }
+    });
   }
 
   async function revoke(id: string) {
-    try {
-      await api(`/auth/sessions/${id}`, { method: "DELETE" });
-      setSessions((l) => l.filter((s) => s.id !== id));
-    } catch (e) {
-      note("sessions", fail(e));
-    }
+    await track(`session:${id}`, async () => {
+      try {
+        await api(`/auth/sessions/${id}`, { method: "DELETE" });
+        setSessions((l) => l.filter((s) => s.id !== id));
+      } catch (e) {
+        note("sessions", fail(e));
+      }
+    });
   }
 
   async function revokeOthers() {
-    try {
-      await api("/auth/sessions/revoke-others", { method: "POST" });
-      setSessions((l) => l.filter((s) => s.current));
-      note("sessions", { ok: "Signed out everywhere else" });
-    } catch (e) {
-      note("sessions", fail(e));
-    }
+    await track("others", async () => {
+      try {
+        await api("/auth/sessions/revoke-others", { method: "POST" });
+        setSessions((l) => l.filter((s) => s.current));
+        note("sessions", { ok: "Signed out everywhere else" });
+      } catch (e) {
+        note("sessions", fail(e));
+      }
+    });
   }
 
   async function deleteAccount(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    if (!confirm("Delete your account for good? This can't be undone.")) return;
-    try {
-      await api("/auth/me", { method: "DELETE", ...json({ confirmEmail: f.get("confirmEmail"), password: f.get("password") || undefined }) });
-      session.clear();
-      localStorage.removeItem("taskflow.org");
-      location.href = "/login?deleted=1";
-    } catch (e) {
-      note("delete", e instanceof ApiError && e.status === 409 ? { err: `${e.message}. Change roles on the People page.` } : fail(e));
-    }
+    await track("delete", async () => {
+      e.preventDefault();
+      const f = new FormData(e.currentTarget);
+      if (!confirm("Delete your account for good? This can't be undone.")) return;
+      try {
+        await api("/auth/me", { method: "DELETE", ...json({ confirmEmail: f.get("confirmEmail"), password: f.get("password") || undefined }) });
+        session.clear();
+        localStorage.removeItem("taskflow.org");
+        location.href = "/login?deleted=1";
+      } catch (e) {
+        note("delete", e instanceof ApiError && e.status === 409 ? { err: `${e.message}. Change roles on the People page.` } : fail(e));
+      }
+    });
   }
 
   const Msg = ({ k }: { k: string }) =>
@@ -167,7 +196,9 @@ function Account() {
             <label htmlFor="name">Name</label>
             <input id="name" name="name" className="input" defaultValue={me.name} required maxLength={80} disabled={demo} />
           </div>
-          <button className="btn" disabled={demo}>Save</button>
+          <button className="btn" disabled={demo || busy === "profile"} aria-busy={busy === "profile"}>
+            {busy === "profile" ? "Saving…" : "Save"}
+          </button>
         </form>
         <Msg k="profile" />
         <div className="field">
@@ -179,7 +210,9 @@ function Account() {
             ) : !mailOn ? null : (
               <>
                 <span className="pill" style={{ background: "var(--mark)" }}>Not verified</span>
-                <button className="btn btn--sm" onClick={() => void resend()}>Send link again</button>
+                <button className="btn btn--sm" onClick={() => void resend()} disabled={busy === "email"} aria-busy={busy === "email"}>
+                  {busy === "email" ? "Sending…" : "Send link again"}
+                </button>
               </>
             )}
           </div>
@@ -201,19 +234,19 @@ function Account() {
           {me.hasPassword && (
             <div className="field">
               <label htmlFor="current">Current password</label>
-              <input id="current" name="current" type="password" className="input" required autoComplete="current-password" disabled={demo} />
+              <PasswordInput id="current" name="current" required autoComplete="current-password" disabled={demo} />
             </div>
           )}
           <div className="field">
             <label htmlFor="new">{me.hasPassword ? "New password" : "Add a password"}</label>
-            <input id="new" name="new" type="password" className="input" required minLength={8} autoComplete="new-password" disabled={demo} />
+            <PasswordInput id="new" name="new" required minLength={8} autoComplete="new-password" disabled={demo} />
           </div>
           <div className="field">
             <label htmlFor="confirm">Again</label>
-            <input id="confirm" name="confirm" type="password" className="input" required minLength={8} autoComplete="new-password" disabled={demo} />
+            <PasswordInput id="confirm" name="confirm" required minLength={8} autoComplete="new-password" disabled={demo} />
           </div>
-          <button className="btn btn--ink" style={{ justifySelf: "start" }} disabled={demo}>
-            {me.hasPassword ? "Change password" : "Add password"}
+          <button className="btn btn--ink" style={{ justifySelf: "start" }} disabled={demo || busy === "password"} aria-busy={busy === "password"}>
+            {busy === "password" ? "Saving…" : me.hasPassword ? "Change password" : "Add password"}
           </button>
           {me.hasPassword && mailOn && (
             <Link href="/forgot" className="dim" style={{ fontSize: 11 }}>
@@ -228,8 +261,8 @@ function Account() {
         <div className="section-h">
           <span className="caps" id="h-sessions">Where you&apos;re signed in · {sessions.length}</span>
           {sessions.length > 1 && (
-            <button className="btn btn--sm btn--ghost" onClick={() => void revokeOthers()} disabled={demo}>
-              Sign out everywhere else
+            <button className="btn btn--sm btn--ghost" onClick={() => void revokeOthers()} disabled={demo || busy === "others"} aria-busy={busy === "others"}>
+              {busy === "others" ? "Signing out…" : "Sign out everywhere else"}
             </button>
           )}
         </div>
@@ -245,8 +278,8 @@ function Account() {
               {s.current ? (
                 <button className="btn btn--sm" onClick={signOut}>Sign out</button>
               ) : (
-                <button className="btn btn--sm btn--ghost" onClick={() => void revoke(s.id)} disabled={demo}>
-                  Sign out
+                <button className="btn btn--sm btn--ghost" onClick={() => void revoke(s.id)} disabled={demo || busy === `session:${s.id}`} aria-busy={busy === `session:${s.id}`}>
+                  {busy === `session:${s.id}` ? "Signing out…" : "Sign out"}
                 </button>
               )}
             </div>
@@ -271,10 +304,12 @@ function Account() {
           {me.hasPassword && (
             <div className="field">
               <label htmlFor="delpw">Password</label>
-              <input id="delpw" name="password" type="password" className="input" required disabled={demo} autoComplete="current-password" />
+              <PasswordInput id="delpw" name="password" required disabled={demo} autoComplete="current-password" />
             </div>
           )}
-          <button className="btn btn--signal" disabled={demo}>Delete account</button>
+          <button className="btn btn--signal" disabled={demo || busy === "delete"} aria-busy={busy === "delete"}>
+            {busy === "delete" ? "Deleting…" : "Delete account"}
+          </button>
         </form>
         <Msg k="delete" />
       </section>

@@ -1,10 +1,11 @@
 "use client";
 import type { OrgDTO } from "@taskflow/shared";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { LAST_ORG } from "@/components/Shell";
+import { ErrorPanel, Loading } from "@/components/ui";
 import { WakeGate } from "@/components/WakeGate";
-import { api, json, session, signOut } from "@/lib/api";
+import { api, errorMessage, json, session, signOut } from "@/lib/api";
 
 /** Sends people to their last organisation, or offers to create one. */
 export default function Home() {
@@ -18,19 +19,31 @@ export default function Home() {
 function Router() {
   const router = useRouter();
   const [none, setNone] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [createErr, setCreateErr] = useState("");
 
-  useEffect(() => {
-    if (!session.get()) return router.replace("/login");
-    api<OrgDTO[]>("/orgs").then((orgs) => {
+  const pick = useCallback(async () => {
+    try {
+      const orgs = await api<OrgDTO[]>("/orgs");
+      setError(null);
       const last = localStorage.getItem(LAST_ORG);
       const pick = orgs.find((o) => o.id === last) ?? orgs[0];
       if (pick) router.replace(`/o/${pick.id}`);
       else setNone(true);
-    });
+    } catch (e) {
+      setError(e);
+    }
   }, [router]);
 
-  if (!none) return null;
+  useEffect(() => {
+    if (!session.get()) return router.replace("/login");
+    void pick();
+  }, [pick, router]);
+
+  if (error) return <ErrorPanel error={error} onRetry={pick} back={null} />;
+  if (!none) return <Loading page label="Opening your workspace" />;
   return (
     <div className="center">
       <form
@@ -38,8 +51,15 @@ function Router() {
         style={{ display: "grid", gap: 16 }}
         onSubmit={async (e) => {
           e.preventDefault();
-          const o = await api<OrgDTO>("/orgs", { method: "POST", ...json({ name }) });
-          router.replace(`/o/${o.id}`);
+          setBusy(true);
+          setCreateErr("");
+          try {
+            const o = await api<OrgDTO>("/orgs", { method: "POST", ...json({ name }) });
+            router.replace(`/o/${o.id}`);
+          } catch (x) {
+            setCreateErr(errorMessage(x));
+            setBusy(false);
+          }
         }}
       >
         <div className="caps dim">No organisation on file</div>
@@ -51,8 +71,15 @@ function Router() {
           <label htmlFor="o">Name</label>
           <input id="o" className="input" required value={name} onChange={(e) => setName(e.target.value)} />
         </div>
+        {createErr && (
+          <div className="err" role="alert">
+            {createErr}
+          </div>
+        )}
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn btn--ink">Create</button>
+          <button className="btn btn--ink" disabled={busy} aria-busy={busy}>
+            {busy ? "Creating…" : "Create"}
+          </button>
           <button type="button" className="btn btn--ghost" onClick={signOut}>
             Sign out
           </button>

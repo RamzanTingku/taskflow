@@ -1,11 +1,12 @@
 "use client";
+import { PasswordInput } from "@/components/ui";
 import type { AuthResponse } from "@taskflow/shared";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AuthCard } from "@/components/AuthCard";
 import { WakeGate } from "@/components/WakeGate";
-import { api, json, session } from "@/lib/api";
+import { api, errorMessage, json, session } from "@/lib/api";
 
 export default function ResetPage() {
   return (
@@ -35,7 +36,7 @@ function Reset() {
       session.set(res);
       router.replace("/account?reset=1");
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(errorMessage(e));
       setBusy(false);
     }
   }
@@ -53,11 +54,11 @@ function Reset() {
       <form onSubmit={submit} style={{ display: "grid", gap: 14 }}>
         <div className="field">
           <label htmlFor="password">New password</label>
-          <input id="password" name="password" type="password" className="input" required minLength={8} autoComplete="new-password" autoFocus />
+          <PasswordInput id="password" name="password" required minLength={8} autoComplete="new-password" autoFocus />
         </div>
         <div className="field">
           <label htmlFor="confirm">Again</label>
-          <input id="confirm" name="confirm" type="password" className="input" required minLength={8} autoComplete="new-password" />
+          <PasswordInput id="confirm" name="confirm" required minLength={8} autoComplete="new-password" />
         </div>
         <p className="dim" style={{ margin: 0, fontSize: 11 }}>
           Every device signed in to this account will be signed out.
@@ -67,7 +68,7 @@ function Reset() {
             {err} {/expired|used/.test(err) && <Link href="/forgot">Send a new link →</Link>}
           </div>
         )}
-        <button className="btn btn--signal" disabled={busy}>
+        <button className="btn btn--signal" disabled={busy} aria-busy={busy}>
           {busy ? "Saving…" : "Save and sign in"}
         </button>
       </form>

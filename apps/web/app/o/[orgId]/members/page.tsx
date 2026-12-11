@@ -3,8 +3,8 @@ import { hasOrgRole, ORG_ROLES, type InviteDTO, type MemberDTO, type OrgRole } f
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Shell, Topbar, useApp } from "@/components/Shell";
-import { Avatar, Chev, Dropdown, MenuHead, MenuItem, Modal, ROLE_COPY, timeAgo, useToast } from "@/components/ui";
-import { api, json } from "@/lib/api";
+import { Avatar, Chev, Dropdown, ErrorPanel, MenuHead, MenuItem, Modal, ROLE_COPY, timeAgo, useAction, useToast } from "@/components/ui";
+import { api, errorMessage, json } from "@/lib/api";
 
 export default function MembersPage() {
   const { orgId } = useParams<{ orgId: string }>();
@@ -50,11 +50,20 @@ function Members({ orgId }: { orgId: string }) {
   const [role, setRole] = useState<OrgRole>("MEMBER");
   const [lastLink, setLastLink] = useState<string | null>(null);
   const [removing, setRemoving] = useState<MemberDTO | null>(null);
+  const [removingBusy, setRemovingBusy] = useState(false);
   const isAdmin = !!org && hasOrgRole(org.role, "ADMIN");
   const isOwner = org?.role === "OWNER";
 
+  const [invitesError, setInvitesError] = useState<unknown>(null);
+  const { run, busy } = useAction();
   const loadInvites = useCallback(async () => {
-    if (isAdmin) setInvites(await api<InviteDTO[]>(`/orgs/${orgId}/invites`));
+    if (!isAdmin) return;
+    try {
+      setInvites(await api<InviteDTO[]>(`/orgs/${orgId}/invites`));
+      setInvitesError(null);
+    } catch (e) {
+      setInvitesError(e);
+    }
   }, [isAdmin, orgId]);
   useEffect(() => {
     void loadInvites();
@@ -68,11 +77,12 @@ function Members({ orgId }: { orgId: string }) {
       toast(`${m.user.name} is now ${r.toLowerCase()}`);
       await refresh();
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
     }
   }
 
   async function remove(m: MemberDTO) {
+    setRemovingBusy(true);
     try {
       await api(`/orgs/${orgId}/members/${m.user.id}`, { method: "DELETE" });
       setRemoving(null);
@@ -84,21 +94,22 @@ function Members({ orgId }: { orgId: string }) {
         await refresh();
       }
     } catch (e) {
-      toast((e as Error).message, { err: true });
+      toast(errorMessage(e), { err: true });
+    } finally {
+      setRemovingBusy(false);
     }
   }
 
   async function invite(e: React.FormEvent) {
     e.preventDefault();
-    try {
+    if (busy === "invite") return;
+    await run("invite", async () => {
       const i = await api<InviteDTO>(`/orgs/${orgId}/invites`, { method: "POST", ...json({ email, role }) });
       setEmail("");
       setLastLink(i.link ?? null);
-      toast(`Invite sent to ${i.email}`);
+      toast(i.link ? `Invite created for ${i.email}: share the link below` : `Invite sent to ${i.email}`);
       await loadInvites();
-    } catch (x) {
-      toast((x as Error).message, { err: true });
-    }
+    });
   }
 
   const roleOptions = (isOwner ? ORG_ROLES : ORG_ROLES.filter((r) => r !== "OWNER")) as readonly OrgRole[];
@@ -128,7 +139,9 @@ function Members({ orgId }: { orgId: string }) {
                 <span className="label">As</span>
                 <RoleMenu value={role} options={(isOwner ? ["ADMIN", "MEMBER", "VIEWER"] : ["MEMBER", "VIEWER"]) as OrgRole[]} onChange={setRole} />
               </div>
-              <button className="btn btn--ink">Send invite</button>
+              <button className="btn btn--ink" disabled={busy === "invite"} aria-busy={busy === "invite"}>
+                {busy === "invite" ? "Sending…" : "Send invite"}
+              </button>
             </form>
             <span className="dim" style={{ fontSize: 10.5 }}>
               They get an email with a link that's valid for 7 days. If they already have an account, they also get a notification. Signing up with
@@ -201,7 +214,9 @@ function Members({ orgId }: { orgId: string }) {
         {isAdmin && (
           <section style={{ display: "grid", gap: 12 }}>
             <h2 className="h2">Pending invites · {invites.length}</h2>
-            {invites.length === 0 ? (
+            {invitesError != null ? (
+              <ErrorPanel inline error={invitesError} title="Couldn't load pending invites" onRetry={loadInvites} />
+            ) : invites.length === 0 ? (
               <div className="empty">No open invites.</div>
             ) : (
               <table className="ledger-table">
@@ -228,12 +243,16 @@ function Members({ orgId }: { orgId: string }) {
                       <td style={{ textAlign: "right" }}>
                         <button
                           className="btn btn--ghost btn--sm"
-                          onClick={async () => {
-                            await api(`/orgs/${orgId}/invites/${i.id}`, { method: "DELETE" });
-                            await loadInvites();
-                          }}
+                          disabled={busy === `revoke:${i.id}`}
+                          aria-busy={busy === `revoke:${i.id}`}
+                          onClick={() =>
+                            void run(`revoke:${i.id}`, async () => {
+                              await api(`/orgs/${orgId}/invites/${i.id}`, { method: "DELETE" });
+                              await loadInvites();
+                            }, { ok: "Invite revoked" })
+                          }
                         >
-                          Revoke
+                          {busy === `revoke:${i.id}` ? "Revoking…" : "Revoke"}
                         </button>
                       </td>
                     </tr>
@@ -253,8 +272,8 @@ function Members({ orgId }: { orgId: string }) {
               <button className="btn btn--ghost" onClick={() => setRemoving(null)}>
                 Cancel
               </button>
-              <button className="btn btn--signal" onClick={() => void remove(removing)}>
-                {removing.user.id === me.id ? "Leave organisation" : "Remove"}
+              <button className="btn btn--signal" onClick={() => void remove(removing)} disabled={removingBusy} aria-busy={removingBusy}>
+                {removingBusy ? "One moment…" : removing.user.id === me.id ? "Leave organisation" : "Remove"}
               </button>
             </>
           }
