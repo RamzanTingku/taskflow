@@ -14,11 +14,18 @@ import {
 } from "@dnd-kit/core";
 import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import {
+  canParent,
+  childrenOf,
+  doneColumnId,
   positionBetween,
   PRIORITIES,
+  rollup,
+  TASK_TYPES,
+  TYPE_LABEL,
   WS,
   type ColumnDTO,
   type Priority,
+  type TaskType,
   type PresenceDTO,
   type ProjectDTO,
   type TaskDTO,
@@ -29,12 +36,15 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssigneeMenu, Column, PRIO_LABEL, TicketCard } from "@/components/Board";
+import { Dashboard } from "@/components/Dashboard";
+import { HierarchyView, ParentMenu, TypeTag } from "@/components/Hierarchy";
 import { Shell, Topbar, useApp } from "@/components/Shell";
 import { TicketDrawer } from "@/components/TicketDrawer";
 import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, MenuSep, Modal, Toasts, useToast } from "@/components/ui";
 import { ApiError, api, errorMessage, json, session } from "@/lib/api";
 
 const byPos = (a: TaskDTO, b: TaskDTO) => a.position - b.position;
+type View = "board" | "tree" | "dash";
 
 export default function ProjectPage() {
   return (
@@ -101,12 +111,14 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [online, setOnline] = useState<UserDTO[]>([]);
-  const [live, setLive] = useState(false);
   const [who, setWho] = useState<string>("all"); // all | me | none | <userId>
   const [prio, setPrio] = useState<Priority | "all">("all");
-  const [creating, setCreating] = useState(false);
+  const [typeF, setTypeF] = useState<TaskType | "all">("all");
+  const [epicF, setEpicF] = useState<string>("all");
+  const [creating, setCreating] = useState<null | { type?: TaskType; parentId?: string | null }>(null);
   const dragOrigin = useRef<string | null>(null);
   const openId = search.get("ticket");
+  const view: View = search.get("view") === "tree" ? "tree" : search.get("view") === "dash" ? "dash" : "board";
   const id = project.id;
 
   useEffect(() => {
@@ -143,13 +155,10 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
     const onPresence = (p: PresenceDTO) => p.projectId === id && setOnline(p.users);
     const onAccess = (a: { projectId?: string; deleted?: boolean }) => (!a.projectId || a.projectId === id) && void refetch();
     const onConnect = () => {
-      setLive(true);
       socket.emit(WS.JOIN_PROJECT, id);
       void refetch(); // catch up on anything missed while disconnected
     };
-    const onDisconnect = () => setLive(false);
     socket.on("connect", onConnect);
-    socket.on("disconnect", onDisconnect);
     socket.on(WS.TASK_CREATED, upsert);
     socket.on(WS.TASK_UPDATED, upsert);
     socket.on(WS.TASK_MOVED, upsert);
@@ -162,7 +171,6 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
     return () => {
       socket.emit(WS.LEAVE_PROJECT, id);
       socket.off("connect", onConnect);
-      socket.off("disconnect", onDisconnect);
       socket.off(WS.TASK_CREATED, upsert);
       socket.off(WS.TASK_UPDATED, upsert);
       socket.off(WS.TASK_MOVED, upsert);
@@ -173,14 +181,31 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
     };
   }, [socket, id, refetch]);
 
+  // ---- Hierarchy ----
+  const doneCol = useMemo(() => doneColumnId(project.columns), [project.columns]);
+  const progress = useMemo(() => rollup(tasks, doneCol), [tasks, doneCol]);
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const parentOf = useCallback((t: TaskDTO) => (t.parentId ? byId.get(t.parentId) ?? null : null), [byId]);
+  const epics = useMemo(() => tasks.filter((t) => t.type === "EPIC").sort((a, b) => a.number - b.number), [tasks]);
+  const inEpic = useMemo(() => {
+    if (epicF === "all") return null;
+    const kids = childrenOf(tasks);
+    const keep = new Set<string>([epicF]);
+    const stack = [epicF];
+    while (stack.length) for (const c of kids.get(stack.pop()!) ?? []) if (!keep.has(c.id)) (keep.add(c.id), stack.push(c.id));
+    return keep;
+  }, [tasks, epicF]);
+
   const visible = useMemo(
     () =>
       tasks.filter(
         (t) =>
           (who === "all" || (who === "me" ? t.assignee?.id === me.id : who === "none" ? !t.assignee : t.assignee?.id === who)) &&
-          (prio === "all" || t.priority === prio),
+          (prio === "all" || t.priority === prio) &&
+          (typeF === "all" || t.type === typeF) &&
+          (!inEpic || inEpic.has(t.id)),
       ),
-    [tasks, who, prio, me.id],
+    [tasks, who, prio, typeF, inEpic, me.id],
   );
   const columns = useMemo(() => {
     const map = new Map<string, TaskDTO[]>();
@@ -289,13 +314,16 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
     toast("Ticket deleted");
   }
 
-  const openTicket = (tid: string) => router.push(`/p/${id}?ticket=${tid}`, { scroll: false });
-  const closeTicket = () => router.push(`/p/${id}`, { scroll: false });
+  const viewQs = view === "board" ? "" : `view=${view}`;
+  const openTicket = (tid: string) => router.push(`/p/${id}?${viewQs ? `${viewQs}&` : ""}ticket=${tid}`, { scroll: false });
+  const closeTicket = () => router.push(`/p/${id}${viewQs ? `?${viewQs}` : ""}`, { scroll: false });
+  const setView = (v: View) => router.push(`/p/${id}${v === "board" ? "" : `?view=${v}`}`, { scroll: false });
 
   const active = tasks.find((t) => t.id === activeId);
   const open = tasks.find((t) => t.id === openId);
   const whoLabel = who === "all" ? "Everyone" : who === "me" ? "Mine" : who === "none" ? "Unassigned" : project.members.find((m) => m.user.id === who)?.user.name ?? "Someone";
-  const filtered = who !== "all" || prio !== "all";
+  const filtered = who !== "all" || prio !== "all" || typeF !== "all" || epicF !== "all";
+  const epicLabel = epicF === "all" ? "All" : byId.get(epicF)?.title ?? "All";
 
   return (
     <>
@@ -312,14 +340,53 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
         title={project.name}
       >
         <div className="presence" aria-label="People here now">
-          <span className="live-dot" style={live ? undefined : { animation: "none", background: "var(--hair)" }} title={live ? "Live" : "Reconnecting"} />
-          <span className="caps dim">{live ? "Live" : "Offline"}</span>
           <span className="av-stack">
             {online.map((u) => (
               <Avatar key={u.id} user={u} size="sm" title={`${u.name}${u.id === me.id ? " (you)" : ""} is here`} />
             ))}
           </span>
         </div>
+        {view === "board" && (
+        <>
+        <Dropdown
+          label={`Epic filter: ${epicLabel}`}
+          buttonClass={`tool${epicF !== "all" ? " tool--on" : ""}`}
+          menuClass="menu--wide"
+          button={
+            <>
+              <span className="tool__k">Epic</span> <span className="tool__v">{epicLabel}</span> <Chev />
+            </>
+          }
+        >
+          <MenuHead>Show one epic and everything under it</MenuHead>
+          <MenuItem checked={epicF === "all"} onSelect={() => setEpicF("all")}>
+            All tickets
+          </MenuItem>
+          {epics.map((e) => (
+            <MenuItem key={e.id} checked={epicF === e.id} onSelect={() => setEpicF(e.id)}>
+              <TypeTag type="EPIC" /> <span style={{ flex: 1 }}>{e.title}</span>
+            </MenuItem>
+          ))}
+          {epics.length === 0 && <div className="dim" style={{ padding: "6px 10px" }}>No epics yet.</div>}
+        </Dropdown>
+        <Dropdown
+          label={`Type filter: ${typeF === "all" ? "any" : TYPE_LABEL[typeF]}`}
+          buttonClass={`tool${typeF !== "all" ? " tool--on" : ""}`}
+          button={
+            <>
+              <span className="tool__k">Type</span> {typeF === "all" ? "Any" : TYPE_LABEL[typeF]} <Chev />
+            </>
+          }
+        >
+          <MenuItem checked={typeF === "all"} onSelect={() => setTypeF("all")}>
+            Any type
+          </MenuItem>
+          {TASK_TYPES.map((t) => (
+            <MenuItem key={t} checked={typeF === t} onSelect={() => setTypeF(t)}>
+              <TypeTag type={t} long />
+            </MenuItem>
+          ))}
+        </Dropdown>
         <Dropdown
           label={`Assignee filter: ${whoLabel}`}
           button={
@@ -372,10 +439,14 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
             onClick={() => {
               setWho("all");
               setPrio("all");
+              setTypeF("all");
+              setEpicF("all");
             }}
           >
             Clear
           </button>
+        )}
+        </>
         )}
         {project.access.canManage && (
           <Link className="icon-btn" href={`/p/${id}/settings`} aria-label="Project settings" title="Project settings">
@@ -388,21 +459,46 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
           </Link>
         )}
         {canEdit && (
-          <button className="btn btn--signal" onClick={() => setCreating(true)}>
+          <button className="btn btn--signal" onClick={() => setCreating({})}>
             + New ticket
           </button>
         )}
       </Topbar>
 
-      <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 28px", fontSize: 10.5 }} className="caps dim">
-        <span>
-          {canEdit ? "Drag tickets between columns · hold to drag on touch · click to open" : "Read-only: your role can view this project"}
+      <div className="viewbar">
+        <nav className="viewtabs" role="tablist" aria-label="Project views">
+          {(
+            [
+              ["board", "Board"],
+              ["tree", "Hierarchy"],
+              ["dash", "Dashboard"],
+            ] as const
+          ).map(([v, label]) => (
+            <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <span className="caps dim viewbar__hint">
+          {view === "board"
+            ? canEdit
+              ? "Drag tickets between columns · hold to drag on touch · click to open"
+              : "Read-only: your role can view this project"
+            : view === "tree"
+              ? "Epic → Feature → User story → Task / Bug"
+              : "Charts update as tickets move"}
         </span>
-        <span className="tabnum">
-          {filtered ? `${visible.length} of ${tasks.length}` : tasks.length} tickets
+        <span className="caps dim tabnum">
+          {view === "board" && filtered ? `${visible.length} of ${tasks.length}` : tasks.length} tickets
         </span>
       </div>
 
+      {view === "tree" && (
+        <HierarchyView tasks={tasks} columns={project.columns} projectKey={project.key} doneColumn={doneCol} progress={progress} onOpen={openTicket} />
+      )}
+      {view === "dash" && <Dashboard project={project} tasks={tasks} doneColumn={doneCol} progress={progress} onOpen={openTicket} />}
+
+      {view === "board" && (
       <DndContext
         sensors={sensors}
         collisionDetection={closestCorners}
@@ -428,33 +524,42 @@ function BoardView({ initial }: { initial: ProjectDTO }) {
               onOpen={openTicket}
               onAdd={(cid, title) => addTask(cid, title)}
               onPatch={(tid, p) => void patch(tid, p)}
+              parentOf={parentOf}
+              progress={progress}
             />
           ))}
           {project.access.canManage && <AddColumn projectId={id} />}
         </div>
         <DragOverlay dropAnimation={{ duration: 160, easing: "cubic-bezier(.2,.8,.2,1)" }}>
-          {active ? <TicketCard task={active} projectKey={project.key} members={project.members} canEdit={false} lifted /> : null}
+          {active ? <TicketCard task={active} projectKey={project.key} members={project.members} canEdit={false} lifted parent={parentOf(active)} progress={progress.get(active.id)} /> : null}
         </DragOverlay>
       </DndContext>
+      )}
 
       {open && (
         <TicketDrawer
           key={open.id}
           task={open}
           project={project}
+          tasks={tasks}
+          progress={progress.get(open.id)}
           socket={socket}
           onClose={closeTicket}
+          onOpen={openTicket}
           onPatch={(p) => patch(open.id, p)}
           onMove={(cid) => moveToColumn(open.id, cid)}
           onDelete={() => remove(open.id)}
+          onAddChild={(type, title) => addTask(project.columns[0]!.id, title, { type, parentId: open.id })}
         />
       )}
       {creating && (
         <NewTicketModal
           project={project}
-          onClose={() => setCreating(false)}
+          tasks={tasks}
+          initial={creating}
+          onClose={() => setCreating(null)}
           onCreate={async (columnId, title, extra) => {
-            if (await addTask(columnId, title, extra)) setCreating(false);
+            if (await addTask(columnId, title, extra)) setCreating(null);
           }}
         />
       )}
@@ -500,15 +605,21 @@ function AddColumn({ projectId }: { projectId: string }) {
 
 function NewTicketModal({
   project,
+  tasks,
+  initial,
   onClose,
   onCreate,
 }: {
   project: ProjectDTO;
+  tasks: TaskDTO[];
+  initial: { type?: TaskType; parentId?: string | null };
   onClose: () => void;
   onCreate: (columnId: string, title: string, extra: UpdateTaskInput) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState("");
+  const [type, setType] = useState<TaskType>(initial.type ?? "TASK");
+  const [parentId, setParentId] = useState<string | null>(initial.parentId ?? null);
   const [columnId, setColumnId] = useState(project.columns[0]?.id ?? "");
   const [priority, setPriority] = useState<Priority>("MEDIUM");
   const [assigneeId, setAssigneeId] = useState<string | null>(null);
@@ -525,7 +636,7 @@ function NewTicketModal({
           if (!title.trim() || busy) return;
           setBusy(true);
           try {
-            await onCreate(columnId, title.trim(), { priority, assigneeId, description });
+            await onCreate(columnId, title.trim(), { priority, assigneeId, description, type, parentId });
           } finally {
             setBusy(false);
           }
@@ -534,6 +645,30 @@ function NewTicketModal({
         <div className="field">
           <label htmlFor="t-title">Title</label>
           <input id="t-title" className="input" autoFocus required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What needs doing?" />
+        </div>
+        <div className="field">
+          <span className="label">Type</span>
+          <div className="seg seg--types" role="group" aria-label="Ticket type">
+            {TASK_TYPES.map((t) => (
+              <button
+                type="button"
+                key={t}
+                aria-pressed={type === t}
+                onClick={() => {
+                  setType(t);
+                  // Keep the parent only if it can still hold this type.
+                  const p = tasks.find((x) => x.id === parentId);
+                  if (p && !canParent(p.type, t)) setParentId(null);
+                }}
+              >
+                {TYPE_LABEL[t]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <span className="label">Belongs to</span>
+          <ParentMenu type={type} value={parentId} tasks={tasks} projectKey={project.key} onChange={setParentId} />
         </div>
         <div className="grid2">
           <div className="field">

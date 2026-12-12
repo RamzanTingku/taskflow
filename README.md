@@ -14,6 +14,8 @@ NestJS + PostgreSQL/Prisma + Socket.IO on the back end, with Next.js and Expo cl
 | Organisations | Organisation → project → user, with invites by email (hashed, expiring tokens) and role management |
 | Access control | Org roles (Owner/Admin/Member/Viewer), **private projects**, per-project Editor/Viewer roles, all from one shared policy function ([ADR 0004](docs/adr/0004-org-project-access-model.md)) |
 | Real-time | Socket.IO rooms per project, authenticated at the handshake, presence, **Redis adapter**; access changes evict sockets immediately |
+| Ticket hierarchy | **Epic → Feature → User story → Task / Bug** with rules enforced on the API (a Task only under a story, a Bug under a story or feature), a collapsible **Hierarchy** view with roll-up progress, breadcrumbs and child lists in the ticket drawer |
+| Dashboard | Per-project **charts in plain SVG**: % complete, progress by epic, burn-up, tickets by type and state, open work per person and due dates by week, each with hover read-outs and a table view; updates live as tickets move |
 | Drag and drop | dnd-kit on web (pointer, touch and keyboard); hold-to-drag on mobile with spring-loaded column tabs |
 | Ordering | **Fractional positions**: every drag is a one-row write ([ADR 0002](docs/adr/0002-fractional-ordering.md)) |
 | Auth | Email/password and **Google sign-in** (ID-token verification); 15-minute JWTs with **rotating refresh tokens and reuse detection** ([ADR 0003](docs/adr/0003-refresh-token-rotation.md)); email verification, password reset and change, a **sessions list** with remote sign-out, account deletion |
@@ -124,7 +126,7 @@ Swagger UI is served at `http://localhost:4000/docs`. Main routes:
 - **Auth:** `POST /auth/{register,login,google,demo,refresh,logout}`, `GET /auth/providers`, `POST /auth/{verify-email,verify-email/send,forgot-password,reset-password,password}`, `GET|PATCH|DELETE /auth/me`, `GET /auth/sessions`, `DELETE /auth/sessions/:id`, `POST /auth/sessions/revoke-others`
 - **Organisations:** `GET|POST /orgs`, `GET|PATCH|DELETE /orgs/:orgId/members[/:userId]`, `GET|POST|DELETE /orgs/:orgId/invites`, `GET /invites/:token`, `POST /invites/:token/accept`
 - **Projects:** `GET|POST /orgs/:orgId/projects`, `GET|PATCH|DELETE /projects/:id`, `POST /projects/:id/{members,columns}`
-- **Tickets:** `POST /projects/:projectId/tasks`, `GET|PATCH|DELETE /tasks/:id`, `POST /tasks/:id/{move,comments,attachments}`, `DELETE /attachments/:id`
+- **Tickets** (with `type` and `parentId`): `POST /projects/:projectId/tasks`, `GET|PATCH|DELETE /tasks/:id`, `POST /tasks/:id/{move,comments,attachments}`, `DELETE /attachments/:id`
 - **Notifications:** `GET /notifications`, `POST /notifications[/:id]/read`, `GET /push/vapid-key`, `POST /push/{expo,web,web/unsubscribe,test}`
 - `GET /health`
 

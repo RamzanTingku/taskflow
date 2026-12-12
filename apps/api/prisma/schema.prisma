@@ -31,6 +31,15 @@ enum Priority {
   URGENT
 }
 
+/// Epic → Feature → User story → Task or Bug.
+enum TaskType {
+  EPIC
+  FEATURE
+  STORY
+  TASK
+  BUG
+}
+
 enum NotificationType {
   ASSIGNED
   MENTIONED
@@ -41,29 +50,29 @@ enum NotificationType {
 }
 
 model User {
-  id               String              @id @default(cuid())
-  email            String              @unique
-  name             String
+  id              String                @id @default(cuid())
+  email           String                @unique
+  name            String
   /// Null for Google-only accounts.
-  passwordHash     String?
-  googleId         String?             @unique
-  avatarUrl        String?
+  passwordHash    String?
+  googleId        String?               @unique
+  avatarUrl       String?
   /// Set once the person proves they own the email (link, invite link or Google).
-  emailVerifiedAt  DateTime?
-  createdAt        DateTime            @default(now())
-  orgs             OrgMember[]
-  projects         ProjectMember[]
-  refreshTokens    RefreshToken[]
-  assigned         Task[]              @relation("assignee")
-  created          Task[]              @relation("creator")
-  comments         Comment[]
-  attachments      Attachment[]
-  pushTokens       PushToken[]
-  webPushSubs      WebPushSubscription[]
-  notifications    Notification[]      @relation("recipient")
-  actedOn          Notification[]      @relation("actor")
-  invitesSent      Invite[]
-  authTokens       AuthToken[]
+  emailVerifiedAt DateTime?
+  createdAt       DateTime              @default(now())
+  orgs            OrgMember[]
+  projects        ProjectMember[]
+  refreshTokens   RefreshToken[]
+  assigned        Task[]                @relation("assignee")
+  created         Task[]                @relation("creator")
+  comments        Comment[]
+  attachments     Attachment[]
+  pushTokens      PushToken[]
+  webPushSubs     WebPushSubscription[]
+  notifications   Notification[]        @relation("recipient")
+  actedOn         Notification[]        @relation("actor")
+  invitesSent     Invite[]
+  authTokens      AuthToken[]
 }
 
 enum AuthTokenKind {
@@ -106,10 +115,10 @@ model RefreshToken {
 }
 
 model Organization {
-  id        String       @id @default(cuid())
+  id        String      @id @default(cuid())
   name      String
-  slug      String       @unique
-  createdAt DateTime     @default(now())
+  slug      String      @unique
+  createdAt DateTime    @default(now())
   members   OrgMember[]
   projects  Project[]
   invites   Invite[]
@@ -186,6 +195,10 @@ model Column {
 model Task {
   id          String       @id @default(cuid())
   number      Int
+  type        TaskType     @default(TASK)
+  parentId    String?
+  parent      Task?        @relation("hierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Task[]       @relation("hierarchy")
   title       String
   description String       @default("")
   priority    Priority     @default(MEDIUM)
@@ -203,9 +216,12 @@ model Task {
   comments    Comment[]
   attachments Attachment[]
   createdAt   DateTime     @default(now())
+  /// When the ticket last reached the done (last) column; null while it isn't there.
+  completedAt DateTime?
   updatedAt   DateTime     @updatedAt
 
   @@index([columnId, position])
+  @@index([parentId])
 }
 
 model Comment {
@@ -222,16 +238,16 @@ model Comment {
 
 /// File bytes live in S3-compatible storage (MinIO locally); only metadata here.
 model Attachment {
-  id           String   @id @default(cuid())
-  taskId       String
-  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  uploaderId   String
-  uploader     User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
-  name         String
-  mimeType     String
-  size         Int
-  storageKey   String   @unique
-  createdAt    DateTime @default(now())
+  id         String   @id @default(cuid())
+  taskId     String
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploaderId String
+  uploader   User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  name       String
+  mimeType   String
+  size       Int
+  storageKey String   @unique
+  createdAt  DateTime @default(now())
 
   @@index([taskId])
 }

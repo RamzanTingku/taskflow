@@ -36,6 +36,8 @@ export function toTask(t: TaskWith): TaskDTO {
   return {
     id: t.id,
     number: t.number,
+    type: t.type,
+    parentId: t.parentId,
     title: t.title,
     description: t.description,
     priority: t.priority,
@@ -46,6 +48,8 @@ export function toTask(t: TaskWith): TaskDTO {
     labels: t.labels,
     attachmentCount: t._count.attachments,
     commentCount: t._count.comments,
+    createdAt: t.createdAt.toISOString(),
+    completedAt: t.completedAt?.toISOString() ?? null,
     updatedAt: t.updatedAt.toISOString(),
   };
 }

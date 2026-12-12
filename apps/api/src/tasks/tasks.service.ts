@@ -1,6 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import {
+  canParent,
+  CHILD_TYPES,
   extractMentions,
+  PARENT_TYPES,
   positionBetween,
   ticketRef,
   WS,
@@ -9,6 +12,7 @@ import {
   type MoveTaskInput,
   type TaskDetailDTO,
   type TaskDTO,
+  type TaskType,
   type UpdateTaskInput,
 } from "@taskflow/shared";
 import { AccessService } from "../common/access.service";
@@ -17,6 +21,9 @@ import { AttachmentsService } from "../attachments/attachments.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+
+const A_TYPE: Record<TaskType, string> = { EPIC: "an Epic", FEATURE: "a Feature", STORY: "a User story", TASK: "a Task", BUG: "a Bug" };
+const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 @Injectable()
 export class TasksService {
@@ -46,6 +53,9 @@ export class TasksService {
     const column = await this.prisma.column.findFirst({ where: { id: input.columnId, projectId } });
     if (!column) throw new NotFoundException("Column not found in this project");
     if (input.assigneeId) await this.assertAssignable(projectId, input.assigneeId);
+    const type = input.type ?? "TASK";
+    await this.assertParent(projectId, type, input.parentId);
+    const done = (await this.doneColumn(projectId)) === column.id;
 
     const task = await this.prisma.$transaction(async (tx) => {
       // Atomic per-project ticket counter → ATL-001, ATL-002, …
@@ -57,6 +67,9 @@ export class TasksService {
           projectId,
           columnId: column.id,
           creatorId: userId,
+          type,
+          parentId: input.parentId ?? null,
+          completedAt: done ? new Date() : null,
           title: input.title,
           description: input.description ?? "",
           priority: input.priority ?? "MEDIUM",
@@ -78,6 +91,14 @@ export class TasksService {
     const { project } = await this.access.requireTask(userId, taskId, "edit");
     if (input.assigneeId) await this.assertAssignable(project.id, input.assigneeId);
     const before = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId } });
+    if (input.type !== undefined || input.parentId !== undefined) {
+      const type = input.type ?? before.type;
+      await this.assertParent(project.id, type, input.parentId !== undefined ? input.parentId : before.parentId, taskId);
+      if (type !== before.type) {
+        const stuck = await this.prisma.task.count({ where: { parentId: taskId, type: { notIn: [...CHILD_TYPES[type]] } } });
+        if (stuck) throw new BadRequestException(`${stuck} ticket${stuck === 1 ? " sits" : "s sit"} under this one and can't go under ${A_TYPE[type]}. Move ${stuck === 1 ? "it" : "them"} first.`);
+      }
+    }
     const task = await this.prisma.task.update({
       where: { id: taskId },
       data: { ...input, dueDate: input.dueDate === undefined ? undefined : input.dueDate ? new Date(input.dueDate) : null },
@@ -95,6 +116,9 @@ export class TasksService {
     const column = await this.prisma.column.findFirst({ where: { id: input.columnId, projectId: project.id } });
     if (!column) throw new NotFoundException("Column not found in this project");
     const before = await this.prisma.task.findUniqueOrThrow({ where: { id: taskId } });
+    const doneId = await this.doneColumn(project.id);
+    // Done date: set on arriving in the done column, kept while it stays there, cleared when it leaves.
+    const completedAt = column.id !== doneId ? null : before.columnId === doneId ? before.completedAt : new Date();
 
     let prev: number | null = null;
     let next: number | null = null;
@@ -118,7 +142,7 @@ export class TasksService {
     }
     const task = await this.prisma.task.update({
       where: { id: taskId },
-      data: { columnId: column.id, position: positionBetween(prev, next) },
+      data: { columnId: column.id, position: positionBetween(prev, next), completedAt },
       include: taskInclude,
     });
     const dto = toTask(task);
@@ -142,9 +166,15 @@ export class TasksService {
   async remove(userId: string, taskId: string) {
     const { project } = await this.access.requireTask(userId, taskId, "edit");
     const files = await this.prisma.attachment.findMany({ where: { taskId } });
+    const kids = await this.prisma.task.findMany({ where: { parentId: taskId }, select: { id: true } });
     await this.prisma.task.delete({ where: { id: taskId } });
     for (const f of files) void this.attachments.remove(userId, f.id).catch(() => {});
     this.rt.toProject(project.id, WS.TASK_DELETED, { id: taskId });
+    // Its children stay, now without a parent: tell open boards.
+    if (kids.length) {
+      const orphans = await this.prisma.task.findMany({ where: { id: { in: kids.map((k) => k.id) } }, include: taskInclude });
+      for (const o of orphans) this.rt.toProject(project.id, WS.TASK_UPDATED, toTask(o));
+    }
   }
 
   /** Adds a comment; @first-name or @initials mentions notify those people, others on the ticket get COMMENTED. */
@@ -168,6 +198,25 @@ export class TasksService {
     const others = [task.assigneeId, task.creatorId].filter((id): id is string => !!id && !mentioned.includes(id));
     await this.notify.send(others, { type: "COMMENTED", actorId: userId, title: `${first} commented on ${ref}`, body: snippet, projectId: project.id, taskId });
     return dto;
+  }
+
+  /** Checks that `parentId` is a ticket in this project that can hold a ticket of `type`. */
+  private async assertParent(projectId: string, type: TaskType, parentId: string | null | undefined, selfId?: string) {
+    if (!parentId) return;
+    if (parentId === selfId) throw new BadRequestException("A ticket can't be its own parent");
+    const parent = await this.prisma.task.findFirst({ where: { id: parentId, projectId }, select: { type: true } });
+    if (!parent) throw new NotFoundException("Parent ticket not found in this project");
+    if (!canParent(parent.type, type)) {
+      const allowed = PARENT_TYPES[type];
+      throw new BadRequestException(
+        allowed.length ? `${cap(A_TYPE[type])} can only sit under ${allowed.map((t) => A_TYPE[t]).join(" or ")}` : "An Epic is top level, so it can't have a parent",
+      );
+    }
+  }
+
+  private async doneColumn(projectId: string): Promise<string | null> {
+    const last = await this.prisma.column.findFirst({ where: { projectId }, orderBy: { position: "desc" }, select: { id: true } });
+    return last?.id ?? null;
   }
 
   private async assertAssignable(projectId: string, userId: string) {

@@ -49,7 +49,6 @@ export default function ProjectScreen() {
     setColIdxState(i);
   };
   const [online, setOnline] = useState<UserDTO[]>([]);
-  const [live, setLive] = useState(false);
   const [flashId, setFlashId] = useState<string | null>(null);
   const [mine, setMine] = useState<"all" | "me">("all");
   const [creating, setCreating] = useState(false);
@@ -94,13 +93,10 @@ export default function ProjectScreen() {
     const onPresence = (p: PresenceDTO) => p.projectId === id && setOnline(p.users);
     const onAccess = (a: { projectId?: string }) => (!a.projectId || a.projectId === id) && void load();
     const onConnect = () => {
-      setLive(true);
       socket.emit(WS.JOIN_PROJECT, id);
       void load();
     };
-    const onDisconnect = () => setLive(false);
     socket.on("connect", onConnect);
-    socket.on("disconnect", onDisconnect);
     socket.on(WS.TASK_CREATED, upsert);
     socket.on(WS.TASK_UPDATED, upsert);
     socket.on(WS.TASK_MOVED, upsert);
@@ -112,7 +108,6 @@ export default function ProjectScreen() {
     return () => {
       socket.emit(WS.LEAVE_PROJECT, id);
       socket.off("connect", onConnect);
-      socket.off("disconnect", onDisconnect);
       socket.off(WS.TASK_CREATED, upsert);
       socket.off(WS.TASK_UPDATED, upsert);
       socket.off(WS.TASK_MOVED, upsert);
@@ -285,7 +280,6 @@ export default function ProjectScreen() {
             </Caps>
           </Pressable>
           <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-            <View style={[st.dot, !live && { backgroundColor: C.hair }]} />
             {online.slice(0, 4).map((u) => (
               <Avatar key={u.id} user={u} size={24} />
             ))}
@@ -563,7 +557,6 @@ function NewTicketSheet({ visible, project, columnId, onClose, onCreated }: { vi
 const st = StyleSheet.create({
   head: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, gap: 8 },
   h1: { fontFamily: F.serif, fontSize: 46, lineHeight: 48, color: C.ink, flexShrink: 1 },
-  dot: { width: 8, height: 8, backgroundColor: C.signal },
   bell: { width: 34, height: 34, borderWidth: 1.5, borderColor: C.ink, backgroundColor: C.card, alignItems: "center", justifyContent: "center" },
   badge: { position: "absolute", top: -7, right: -7, minWidth: 16, paddingHorizontal: 2, backgroundColor: C.signal, borderWidth: 1.5, borderColor: C.ink, alignItems: "center" },
   tabsWrap: { flexGrow: 0, borderTopWidth: 3, borderBottomWidth: 1, borderColor: C.ink },

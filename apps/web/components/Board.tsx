@@ -4,6 +4,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-
 import { CSS } from "@dnd-kit/utilities";
 import { PRIORITIES, ticketRef, type ColumnDTO, type Priority, type ProjectMemberDTO, type TaskDTO, type UpdateTaskInput } from "@taskflow/shared";
 import { useState } from "react";
+import { Progress, TypeTag } from "./Hierarchy";
 import { Avatar, Chev, Dropdown, MenuHead, MenuItem, MenuSep } from "./ui";
 
 const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
@@ -26,6 +27,10 @@ export interface CardProps {
   onOpen?: () => void;
   flash?: boolean;
   lifted?: boolean;
+  /** The Epic, Feature or Story it belongs to. */
+  parent?: TaskDTO | null;
+  /** Roll-up of the tickets under it, when it has any. */
+  progress?: { done: number; total: number };
 }
 
 export function PriorityMenu({ value, onChange, disabled }: { value: Priority; onChange: (p: Priority) => void; disabled?: boolean }) {
@@ -109,21 +114,34 @@ export function AssigneeMenu({
   );
 }
 
-export function TicketCard({ task, projectKey, members, canEdit, onPatch, onOpen, flash, lifted }: CardProps) {
+export function TicketCard({ task, projectKey, members, canEdit, onPatch, onOpen, flash, lifted, parent, progress }: CardProps) {
   const due = dueLabel(task.dueDate);
   return (
     <article
       className={`ticket${lifted ? " ticket--lifted" : ""}${flash ? " ticket--flash" : ""}`}
       data-p={task.priority}
+      data-t={task.type}
       onClick={onOpen}
       onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onOpen?.()}
       aria-label={`${ticketRef(projectKey, task.number)} ${task.title}`}
     >
       <div className="ticket__top">
-        <span className="ticket__ref tabnum">{ticketRef(projectKey, task.number)}</span>
+        <span className="ticket__ref tabnum">
+          <TypeTag type={task.type} /> {ticketRef(projectKey, task.number)}
+        </span>
         <PriorityMenu value={task.priority} disabled={!canEdit || !onPatch} onChange={(priority) => onPatch?.({ priority })} />
       </div>
       <h3 className="ticket__title">{task.title}</h3>
+      {(parent || progress) && (
+        <div className="ticket__tree">
+          {parent && (
+            <span className="ticket__parent" title={`Part of ${ticketRef(projectKey, parent.number)} ${parent.title}`}>
+              ↳ {parent.title}
+            </span>
+          )}
+          {progress && <Progress done={progress.done} total={progress.total} />}
+        </div>
+      )}
       <div className="ticket__foot">
         <span className="ticket__tags">
           {task.labels.slice(0, 3).map((l) => (
@@ -173,6 +191,8 @@ export function Column({
   onOpen,
   onAdd,
   onPatch,
+  parentOf,
+  progress,
 }: {
   column: ColumnDTO;
   index: number;
@@ -185,6 +205,8 @@ export function Column({
   /** Resolves true when the ticket was created. */
   onAdd: (columnId: string, title: string) => Promise<boolean>;
   onPatch: (id: string, patch: UpdateTaskInput) => void;
+  parentOf: (t: TaskDTO) => TaskDTO | null;
+  progress: Map<string, { done: number; total: number }>;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id, data: { type: "column" } });
   const [title, setTitle] = useState("");
@@ -213,6 +235,8 @@ export function Column({
               flash={flashId === t.id}
               onOpen={() => onOpen(t.id)}
               onPatch={(p) => onPatch(t.id, p)}
+              parent={parentOf(t)}
+              progress={progress.get(t.id)}
             />
           ))}
         </SortableContext>

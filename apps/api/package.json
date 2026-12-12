@@ -12,6 +12,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx --env-file-if-exists=.env prisma/seed.ts",
     "test:e2e:auth": "node test/auth.e2e.mjs",
+    "test:e2e:hierarchy": "node test/hierarchy.e2e.mjs",
     "db:reset-demo": "tsx --env-file-if-exists=.env prisma/seed.ts --reset"
   },
   "dependencies": {

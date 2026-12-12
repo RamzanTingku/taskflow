@@ -1,15 +1,20 @@
 "use client";
 import {
+  canParent,
+  CHILD_TYPES,
   formatBytes,
   MAX_UPLOAD_BYTES,
   PRIORITIES,
+  TASK_TYPES,
   ticketRef,
+  TYPE_LABEL,
   WS,
   type AttachmentDTO,
   type CommentDTO,
   type ProjectDTO,
   type TaskDetailDTO,
   type TaskDTO,
+  type TaskType,
   type UpdateTaskInput,
 } from "@taskflow/shared";
 import { Fragment, useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
@@ -17,6 +22,7 @@ import type { Socket } from "socket.io-client";
 import { api, errorMessage, json, upload } from "@/lib/api";
 import { AssigneeMenu, PRIO_LABEL } from "./Board";
 import { CameraModal } from "./Camera";
+import { Breadcrumb, ParentMenu, Progress, TypeMenu, TypeTag } from "./Hierarchy";
 import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, Modal, timeAgo, useToast } from "./ui";
 
 const ACCEPT = "image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.md,.zip,.json";
@@ -25,19 +31,29 @@ type Upload = { id: string; name: string; pct: number };
 export function TicketDrawer({
   task,
   project,
+  tasks,
+  progress,
   socket,
   onClose,
+  onOpen,
   onPatch,
   onMove,
   onDelete,
+  onAddChild,
 }: {
   task: TaskDTO;
   project: ProjectDTO;
+  /** Every ticket in the project, for the parent picker and the list of children. */
+  tasks: TaskDTO[];
+  progress?: { done: number; total: number };
   socket: Socket | null;
   onClose: () => void;
+  onOpen: (id: string) => void;
   onPatch: (patch: UpdateTaskInput) => Promise<void>;
   onMove: (columnId: string) => Promise<void>;
   onDelete: () => Promise<void>;
+  /** Resolves true when the child ticket was created. */
+  onAddChild: (type: TaskType, title: string) => Promise<boolean>;
 }) {
   const toast = useToast();
   const canEdit = project.access.canEdit;
@@ -155,6 +171,19 @@ export function TicketDrawer({
 
   const column = project.columns.find((c) => c.id === task.columnId);
   const dueValue = task.dueDate ? task.dueDate.slice(0, 10) : "";
+  const parent = task.parentId ? tasks.find((t) => t.id === task.parentId) ?? null : null;
+  const children = tasks
+    .filter((t) => t.parentId === task.id)
+    .sort((a, b) => TASK_TYPES.indexOf(a.type) - TASK_TYPES.indexOf(b.type) || a.number - b.number);
+  const links = findLinks(task.description);
+
+  /** Changing the type drops a parent that can't hold the new type, and says so. */
+  function changeType(type: TaskType) {
+    if (parent && !canParent(parent.type, type)) {
+      toast(`Removed from “${parent.title}”: ${TYPE_LABEL[parent.type]}s don't hold ${TYPE_LABEL[type]}s`);
+      void onPatch({ type, parentId: null });
+    } else void onPatch({ type });
+  }
 
   return (
     <>
@@ -197,6 +226,7 @@ export function TicketDrawer({
         </div>
 
         <div className="drawer__body">
+          <Breadcrumb task={task} tasks={tasks} projectKey={project.key} onOpen={onOpen} />
           <textarea
             className="drawer__title"
             rows={2}
@@ -207,6 +237,25 @@ export function TicketDrawer({
             onBlur={() => title.trim() && title !== task.title && void onPatch({ title: title.trim() })}
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), (e.target as HTMLTextAreaElement).blur())}
           />
+
+          <div className="grid2">
+            <div className="field">
+              <span className="label">Type</span>
+              <TypeMenu value={task.type} disabled={!canEdit} onChange={changeType} />
+            </div>
+            <div className="field">
+              <span className="label">Belongs to</span>
+              <ParentMenu
+                type={task.type}
+                value={task.parentId}
+                tasks={tasks}
+                projectKey={project.key}
+                selfId={task.id}
+                disabled={!canEdit}
+                onChange={(parentId) => parentId !== task.parentId && void onPatch({ parentId })}
+              />
+            </div>
+          </div>
 
           <div className="grid2">
             <div className="field">
@@ -291,7 +340,28 @@ export function TicketDrawer({
               onChange={(e) => setDesc(e.target.value)}
               onBlur={() => desc !== task.description && void onPatch({ description: desc })}
             />
+            {links.length > 0 && (
+              <div className="links">
+                {links.map((u) => (
+                  <a key={u} href={u} target="_blank" rel="noopener noreferrer">
+                    ↗ {prettyUrl(u)}
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
+
+          {(CHILD_TYPES[task.type] ?? []).length > 0 && (
+            <Children
+              task={task}
+              items={children}
+              progress={progress}
+              project={project}
+              canEdit={canEdit}
+              onOpen={onOpen}
+              onAdd={onAddChild}
+            />
+          )}
 
           {/* ---- Attachments ---- */}
           <section style={{ display: "grid", gap: 10 }}>
@@ -384,7 +454,7 @@ export function TicketDrawer({
                       <b>{c.author.name}</b> <span className="dim">· {timeAgo(c.createdAt)} ago</span>
                     </span>
                     <div className="comment__body">
-                      <Mentions text={c.body} />
+                      <RichText text={c.body} />
                     </div>
                   </div>
                 </div>
@@ -419,6 +489,126 @@ export function TicketDrawer({
         >
           <p style={{ margin: 0 }}>The ticket, its comments and its attachments are removed for everyone. This can't be undone.</p>
         </Modal>
+      )}
+    </>
+  );
+}
+
+/** The tickets under this one, with roll-up progress and a quick add. */
+function Children({
+  task,
+  items,
+  progress,
+  project,
+  canEdit,
+  onOpen,
+  onAdd,
+}: {
+  task: TaskDTO;
+  items: TaskDTO[];
+  progress?: { done: number; total: number };
+  project: ProjectDTO;
+  canEdit: boolean;
+  onOpen: (id: string) => void;
+  onAdd: (type: TaskType, title: string) => Promise<boolean>;
+}) {
+  const kinds = CHILD_TYPES[task.type] ?? [];
+  const [kind, setKind] = useState<TaskType>(kinds[0]!);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const col = new Map(project.columns.map((c) => [c.id, c.name]));
+  return (
+    <section style={{ display: "grid", gap: 10 }}>
+      <div className="section-h">
+        <span className="caps">
+          Under this {TYPE_LABEL[task.type].toLowerCase()} · {items.length}
+        </span>
+        {progress && <Progress done={progress.done} total={progress.total} wide />}
+      </div>
+      <div className="kids">
+        {items.map((c) => (
+          <button key={c.id} className="kid" onClick={() => onOpen(c.id)}>
+            <TypeTag type={c.type} />
+            <span className="tabnum dim">{ticketRef(project.key, c.number)}</span>
+            <span className="kid__title">{c.title}</span>
+            <span className="pill">{col.get(c.columnId)}</span>
+          </button>
+        ))}
+        {items.length === 0 && <div className="dim">Nothing under it yet.</div>}
+      </div>
+      {canEdit && (
+        <form
+          className="kid-add"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!title.trim() || busy) return;
+            setBusy(true);
+            if (await onAdd(kind, title.trim())) setTitle("");
+            setBusy(false);
+          }}
+        >
+          {kinds.length > 1 && (
+            <div className="seg" role="group" aria-label="Type of the new ticket">
+              {kinds.map((k) => (
+                <button type="button" key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>
+                  {TYPE_LABEL[k]}
+                </button>
+              ))}
+            </div>
+          )}
+          <input
+            className="input"
+            placeholder={busy ? "Adding…" : `+ Add a ${TYPE_LABEL[kind].toLowerCase()} under it`}
+            aria-label={`New ${TYPE_LABEL[kind]} title`}
+            value={title}
+            readOnly={busy}
+            aria-busy={busy}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </form>
+      )}
+    </section>
+  );
+}
+
+const URL_RE = /\bhttps?:\/\/[^\s<>"'()]+[^\s<>"'().,;:!?]/g;
+
+/** Every distinct web link in a piece of text. */
+function findLinks(text: string): string[] {
+  return [...new Set(text.match(URL_RE) ?? [])].slice(0, 20);
+}
+
+function prettyUrl(u: string): string {
+  try {
+    const x = new URL(u);
+    const path = x.pathname.length > 1 ? x.pathname : "";
+    const s = `${x.host}${path}${x.search}`;
+    return s.length > 64 ? `${s.slice(0, 61)}…` : s;
+  } catch {
+    return u;
+  }
+}
+
+/** Comment text with clickable links and highlighted @mentions. */
+function RichText({ text }: { text: string }) {
+  const parts: { url?: string; text: string }[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    if (m.index! > last) parts.push({ text: text.slice(last, m.index) });
+    parts.push({ url: m[0], text: m[0] });
+    last = m.index! + m[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last) });
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.url ? (
+          <a key={i} href={p.url} target="_blank" rel="noopener noreferrer" className="link">
+            {prettyUrl(p.url)}
+          </a>
+        ) : (
+          <Mentions key={i} text={p.text} />
+        ),
       )}
     </>
   );

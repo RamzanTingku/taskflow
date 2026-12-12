@@ -3,7 +3,8 @@
  * event names. Imported by the API, the web app and the mobile app.
  *
  * Hierarchy: Organisation → Project → Ticket. People belong to organisations with an
- * org role; private projects add a per-project member list.
+ * org role; private projects add a per-project member list. Inside a project, tickets
+ * nest Epic → Feature → User story → Task / Bug.
  */
 import { z } from "zod";
 
@@ -52,6 +53,85 @@ export function projectAccess(
 
 export const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"] as const;
 export type Priority = (typeof PRIORITIES)[number];
+
+// ---------- Ticket types & hierarchy ----------
+/** Largest to smallest: Epic → Feature → User story → Task or Bug. */
+export const TASK_TYPES = ["EPIC", "FEATURE", "STORY", "TASK", "BUG"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+export const TYPE_LABEL: Record<TaskType, string> = { EPIC: "Epic", FEATURE: "Feature", STORY: "User story", TASK: "Task", BUG: "Bug" };
+
+/**
+ * Which ticket types each type may sit under. Epics are always top level; a bug can be
+ * found while building a story or against a whole feature. Any ticket may also have no parent.
+ */
+export const PARENT_TYPES: Record<TaskType, readonly TaskType[]> = {
+  EPIC: [],
+  FEATURE: ["EPIC"],
+  STORY: ["FEATURE"],
+  TASK: ["STORY"],
+  BUG: ["STORY", "FEATURE"],
+};
+/** The reverse of PARENT_TYPES: what can be added under a ticket of each type. */
+export const CHILD_TYPES: Record<TaskType, readonly TaskType[]> = {
+  EPIC: ["FEATURE"],
+  FEATURE: ["STORY", "BUG"],
+  STORY: ["TASK", "BUG"],
+  TASK: [],
+  BUG: [],
+};
+export function canParent(parent: TaskType, child: TaskType): boolean {
+  return PARENT_TYPES[child].includes(parent);
+}
+
+/** The last column on the board counts as done. */
+export function doneColumnId(columns: Pick<ColumnDTO, "id" | "position">[]): string | null {
+  return columns.reduce<Pick<ColumnDTO, "id" | "position"> | null>((last, c) => (!last || c.position > last.position ? c : last), null)?.id ?? null;
+}
+
+type TreeTask = Pick<TaskDTO, "id" | "parentId" | "columnId">;
+/** Children of every ticket, keyed by parent id. */
+export function childrenOf<T extends TreeTask>(tasks: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const t of tasks) {
+    if (!t.parentId) continue;
+    const list = map.get(t.parentId);
+    if (list) list.push(t);
+    else map.set(t.parentId, [t]);
+  }
+  return map;
+}
+/**
+ * Roll-up progress for every ticket that has children: how many of the work items at the
+ * bottom of its branch (tickets with no children of their own) sit in the done column.
+ */
+export function rollup(tasks: TreeTask[], doneColumn: string | null): Map<string, { done: number; total: number }> {
+  const kids = childrenOf(tasks);
+  const out = new Map<string, { done: number; total: number }>();
+  const visit = (t: TreeTask, seen: Set<string>): { done: number; total: number } => {
+    const own = kids.get(t.id);
+    if (!own?.length || seen.has(t.id)) return { done: t.columnId === doneColumn ? 1 : 0, total: 1 };
+    seen.add(t.id);
+    const sum = own.reduce((acc, c) => {
+      const r = visit(c, seen);
+      return { done: acc.done + r.done, total: acc.total + r.total };
+    }, { done: 0, total: 0 });
+    out.set(t.id, sum);
+    return sum;
+  };
+  for (const t of tasks) if (!out.has(t.id)) visit(t, new Set());
+  return out;
+}
+/** The chain of parents above a ticket, top first (Epic, Feature, Story). */
+export function ancestorsOf<T extends Pick<TaskDTO, "id" | "parentId">>(task: T, tasks: T[]): T[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const chain: T[] = [];
+  let p = task.parentId ? byId.get(task.parentId) : undefined;
+  while (p && chain.length < TASK_TYPES.length && !chain.includes(p)) {
+    chain.unshift(p);
+    p = p.parentId ? byId.get(p.parentId) : undefined;
+  }
+  return chain;
+}
 
 // ---------- Auth ----------
 const password = z.string().min(8, "Use at least 8 characters").max(128);
@@ -168,6 +248,9 @@ export interface ProjectMemberDTO {
 export interface TaskDTO {
   id: string;
   number: number;
+  type: TaskType;
+  /** The Epic, Feature or Story this ticket belongs to. */
+  parentId: string | null;
   title: string;
   description: string;
   priority: Priority;
@@ -178,6 +261,9 @@ export interface TaskDTO {
   labels: string[];
   attachmentCount: number;
   commentCount: number;
+  createdAt: string;
+  /** When it last reached the done column; null while it isn't there. */
+  completedAt: string | null;
   updatedAt: string;
 }
 export interface ProjectDTO extends Omit<ProjectSummaryDTO, "taskCount" | "doneCount"> {
@@ -209,6 +295,8 @@ export const createTaskSchema = z.object({
   assigneeId: z.string().nullable().optional(),
   dueDate: z.string().datetime().nullable().optional(),
   labels: z.array(z.string().max(24)).max(8).optional().default([]),
+  type: z.enum(TASK_TYPES).optional().default("TASK"),
+  parentId: z.string().nullable().optional(),
 });
 export const updateTaskSchema = createTaskSchema.partial().omit({ columnId: true });
 export const moveTaskSchema = z.object({
