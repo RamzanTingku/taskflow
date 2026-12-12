@@ -51,7 +51,7 @@ export function AttachmentViewer({ a, onClose }: { a: AttachmentDTO; onClose: ()
     </a>
   );
   return (
-    <Modal title={a.name} onClose={onClose} footer={download} wide={kind !== "image" || undefined}>
+    <Modal title={a.name} onClose={onClose} footer={download} wide={kind === "markdown" ? "full" : kind !== "image" || undefined}>
       {kind === "image" ? (
         <Lightbox src={a.url} alt={a.name} />
       ) : error != null ? (
