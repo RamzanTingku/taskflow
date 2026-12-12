@@ -187,7 +187,7 @@ export function Avatar({ user, size = "", title }: { user: UserDTO | null | unde
 }
 
 // ---------- Modal ----------
-export function Modal({ title, onClose, children, footer }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, footer, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -196,7 +196,7 @@ export function Modal({ title, onClose, children, footer }: { title: ReactNode; 
   return (
     <>
       <div className="modal-scrim" onClick={onClose} />
-      <div className="modal" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
+      <div className={wide ? "modal modal--wide" : "modal"} role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
         <div className="modal__head">
           <span className="serif" style={{ fontSize: 26 }}>
             {title}

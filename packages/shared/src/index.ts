@@ -400,3 +400,84 @@ export function formatBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+// ---------- Attachment previews ----------
+/** How the clients show an attachment in-app; null means download only. */
+export type PreviewKind = "image" | "svg" | "markdown" | "html" | "text";
+
+const EXT_MIME: Record<string, string> = {
+  md: "text/markdown",
+  markdown: "text/markdown",
+  html: "text/html",
+  htm: "text/html",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  txt: "text/plain",
+  log: "text/plain",
+  csv: "text/csv",
+  json: "application/json",
+  pdf: "application/pdf",
+};
+/** Types that say nothing about the file, so the extension decides (scripts send everything as text/markdown). */
+const GENERIC_MIME = new Set(["", "application/octet-stream", "binary/octet-stream", "text/plain", "text/markdown"]);
+
+/** Lower-case extension without the dot: "Screen.DC.HTML" → "html". */
+export function fileExt(name: string): string {
+  const m = /\.([a-z0-9]+)$/i.exec(name.trim());
+  return m ? m[1]!.toLowerCase() : "";
+}
+
+/** The type to store: the given one, unless it's generic and the extension knows better. */
+export function mimeFor(name: string, given: string | undefined): string {
+  const g = (given ?? "").split(";")[0]!.trim().toLowerCase();
+  const byExt = EXT_MIME[fileExt(name)];
+  return byExt && GENERIC_MIME.has(g) ? byExt : g || "application/octet-stream";
+}
+
+/** Decides the in-app viewer, by extension first (more reliable than browser-reported types). */
+export function previewKind(name: string, mime: string): PreviewKind | null {
+  switch (fileExt(name)) {
+    case "md":
+    case "markdown":
+      return "markdown";
+    case "html":
+    case "htm":
+      return "html";
+    case "svg":
+      return "svg";
+    case "png":
+    case "jpg":
+    case "jpeg":
+    case "gif":
+    case "webp":
+      return "image";
+    case "txt":
+    case "log":
+    case "csv":
+    case "json":
+      return "text";
+  }
+  const m = mime.split(";")[0]!.trim().toLowerCase();
+  if (m === "image/svg+xml") return "svg";
+  if (/^image\/(png|jpe?g|gif|webp)$/.test(m)) return "image";
+  if (m === "text/markdown") return "markdown";
+  if (m === "text/html") return "html";
+  if (m === "text/plain" || m === "text/csv" || m === "application/json") return "text";
+  return null;
+}
+
+/** A link to a Claude artifact or design canvas (claude.ai/artifact/…, claude.ai/public/artifacts/…, claude.site). */
+export function isDesignUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    if (u.hostname === "claude.site" || u.hostname.endsWith(".claude.site")) return true;
+    return u.hostname === "claude.ai" && /^\/(public\/)?artifacts?\/[\w-]+/.test(u.pathname);
+  } catch {
+    return false;
+  }
+}

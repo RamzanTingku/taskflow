@@ -82,6 +82,21 @@ export class StorageService implements OnModuleInit {
     return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: disposition }), { expiresIn: URL_TTL_S });
   }
 
+  /** The bytes, for callers that have already checked access. Null when the object is gone. */
+  async read(key: string): Promise<Uint8Array | null> {
+    if (!this.client) {
+      const f = await this.prisma.storedFile.findUnique({ where: { key } });
+      return f ? new Uint8Array(f.data) : null;
+    }
+    try {
+      const r = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      return r.Body ? await r.Body.transformToByteArray() : null;
+    } catch (e) {
+      if ((e as { name?: string }).name === "NoSuchKey") return null;
+      throw e;
+    }
+  }
+
   /** For FilesController: checks the signature and expiry, then returns the bytes. */
   async readSigned(key: string, q: { exp?: string; d?: string; n?: string; sig?: string }) {
     const { exp, d, n, sig } = q;

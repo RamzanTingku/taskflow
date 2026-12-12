@@ -173,6 +173,34 @@ button { cursor: pointer; }
 .uploading { height: 4px; background: var(--paper-2); border: 1px solid var(--ink); position: relative; overflow: hidden; }
 .uploading > i { position: absolute; inset: 0 auto 0 0; background: var(--signal); transition: width 120ms; }
 
+/* attachment previews */
+.modal--wide { width: min(980px, calc(100vw - 32px)); }
+.lightbox { display: grid; place-items: center; max-height: 72vh; overflow: auto; background: var(--paper-2); border: 1.5px solid var(--ink); }
+.lightbox img { max-width: 100%; max-height: 72vh; cursor: zoom-in; display: block; }
+.lightbox--zoom { place-items: start; }
+.lightbox--zoom img { max-width: none; max-height: none; cursor: zoom-out; }
+.design-frame { width: 100%; height: 72vh; border: 1.5px solid var(--ink); background: #fff; }
+.text-preview { margin: 0; max-height: 72vh; overflow: auto; background: var(--card); border: 1px solid var(--hair); padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.design-link { font-weight: 700; }
+.md { max-height: 72vh; overflow: auto; background: var(--card); border: 1px solid var(--hair); padding: 18px 22px; font-size: 13.5px; line-height: 1.6; word-wrap: break-word; }
+.md > :first-child { margin-top: 0; }
+.md h1, .md h2, .md h3, .md h4 { line-height: 1.25; margin: 1.3em 0 .5em; }
+.md h1 { font-size: 1.7em; border-bottom: 1px solid var(--ink); padding-bottom: .2em; }
+.md h2 { font-size: 1.35em; border-bottom: 1px solid var(--hair); padding-bottom: .2em; }
+.md h3 { font-size: 1.12em; }
+.md a { color: inherit; text-decoration: underline; text-decoration-color: var(--signal); }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; background: var(--paper-2); padding: .1em .3em; }
+.md pre { background: var(--paper-2); border: 1px solid var(--hair); padding: 10px 12px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md table { border-collapse: collapse; display: block; overflow-x: auto; margin: 1em 0; }
+.md th, .md td { border: 1px solid var(--hair); padding: 5px 9px; text-align: left; vertical-align: top; }
+.md th { background: var(--paper-2); }
+.md blockquote { margin: 1em 0; padding: 0 1em; border-left: 3px solid var(--hair); color: var(--ink-2); }
+.md img { max-width: 100%; }
+.md hr { border: 0; border-top: 1px solid var(--hair); }
+.md .mermaid { display: grid; place-items: center; margin: 1em 0; overflow-x: auto; }
+.md .mermaid svg { max-width: 100%; height: auto; }
+
 /* comments */
 .comments { display: grid; gap: 12px; }
 .comment { display: grid; grid-template-columns: auto 1fr; gap: 10px; }

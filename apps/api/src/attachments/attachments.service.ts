@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
-import { MAX_UPLOAD_BYTES, ticketRef, WS, type AttachmentDTO } from "@taskflow/shared";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { MAX_UPLOAD_BYTES, mimeFor, ticketRef, WS, type AttachmentDTO } from "@taskflow/shared";
 import { randomBytes } from "node:crypto";
 import type { Attachment, User } from "@prisma/client";
 import { AccessService } from "../common/access.service";
@@ -9,8 +9,15 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { StorageService } from "./storage.service";
 
-/** Accepted types: images (incl. camera HEIC), PDFs, office docs, text, archives. */
-const ALLOWED = /^(image\/(png|jpe?g|gif|webp|heic|heif)|application\/(pdf|zip|json|msword|vnd\.openxmlformats-officedocument\.[\w.]+|vnd\.ms-excel)|text\/(plain|csv|markdown))$/;
+/**
+ * Accepted types: images (incl. camera HEIC and SVG), PDFs, office docs, text, markdown,
+ * HTML design pages, archives. SVG and HTML are never served inline from a URL: the web app
+ * fetches them with the user's token and shows them in an <img> or a sandboxed iframe.
+ */
+export const ALLOWED = /^(image\/(png|jpe?g|gif|webp|heic|heif|svg\+xml)|application\/(pdf|zip|json|msword|vnd\.openxmlformats-officedocument\.[\w.]+|vnd\.ms-excel)|text\/(plain|csv|markdown|html))$/;
+
+/** Raster images only: a signed URL may show these inline. Never SVG (it can carry script). */
+export const inlineSafe = (mime: string) => /^image\/(png|jpe?g|gif|webp|heic|heif)$/.test(mime);
 
 @Injectable()
 export class AttachmentsService {
@@ -31,7 +38,7 @@ export class AttachmentsService {
       mimeType: a.mimeType,
       size: a.size,
       isImage,
-      url: await this.storage.url(a.storageKey, a.name, isImage),
+      url: await this.storage.url(a.storageKey, a.name, inlineSafe(a.mimeType)),
       uploadedBy: toUser(a.uploader),
       createdAt: a.createdAt.toISOString(),
     };
@@ -46,12 +53,13 @@ export class AttachmentsService {
     const { project } = await this.access.requireTask(userId, taskId, "edit");
     if (!file) throw new BadRequestException("No file");
     if (file.size > MAX_UPLOAD_BYTES) throw new BadRequestException("File is larger than 15 MB");
-    if (!ALLOWED.test(file.mimetype)) throw new BadRequestException(`Files of type ${file.mimetype} aren't allowed`);
     const name = (Buffer.from(file.originalname, "latin1").toString("utf8") || "upload").slice(0, 120);
+    const mimeType = mimeFor(name, file.mimetype);
+    if (!ALLOWED.test(mimeType)) throw new BadRequestException(`Files of type ${mimeType} aren't allowed`);
     const key = `${project.id}/${taskId}/${randomBytes(8).toString("hex")}-${name.replace(/[^\w.-]+/g, "_")}`;
-    await this.storage.put(key, file.buffer, file.mimetype);
+    await this.storage.put(key, file.buffer, mimeType);
     const row = await this.prisma.attachment.create({
-      data: { taskId, uploaderId: userId, name, mimeType: file.mimetype, size: file.size, storageKey: key },
+      data: { taskId, uploaderId: userId, name, mimeType, size: file.size, storageKey: key },
       include: { uploader: { select: userSelect } },
     });
     const dto = await this.toDTO(row);
@@ -69,6 +77,16 @@ export class AttachmentsService {
       });
     }
     return dto;
+  }
+
+  /** The file's bytes for an in-app preview, for anyone who can view the ticket. */
+  async content(userId: string, id: string) {
+    const a = await this.prisma.attachment.findUnique({ where: { id } });
+    if (!a) throw new NotFoundException("Attachment not found");
+    await this.access.requireTask(userId, a.taskId, "view");
+    const data = await this.storage.read(a.storageKey);
+    if (!data) throw new NotFoundException("File not found");
+    return { name: a.name, mimeType: a.mimeType, data };
   }
 
   async remove(userId: string, id: string) {
