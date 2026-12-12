@@ -183,6 +183,18 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+/** A file from the API as a Blob (attachment previews), with the same auth and refresh as `api()`. */
+export async function apiBlob(path: string, retry = true): Promise<Blob> {
+  const s = session.get();
+  const res = await send(`${API_URL}${path}`, { headers: s ? { Authorization: `Bearer ${s.accessToken}` } : {} });
+  if (res.status === 401 && retry && s && (await refreshSession(s.accessToken))) return apiBlob(path, false);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { message?: unknown };
+    throw new ApiError(res.status, messageFor(res.status, body));
+  }
+  return res.blob();
+}
+
 export const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
 /**

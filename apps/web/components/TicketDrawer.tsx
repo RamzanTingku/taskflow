@@ -3,7 +3,9 @@ import {
   canParent,
   CHILD_TYPES,
   formatBytes,
+  isDesignUrl,
   MAX_UPLOAD_BYTES,
+  previewKind,
   PRIORITIES,
   TASK_TYPES,
   ticketRef,
@@ -20,12 +22,13 @@ import {
 import { Fragment, useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { Socket } from "socket.io-client";
 import { api, errorMessage, json, upload } from "@/lib/api";
+import { AttachmentViewer, canPreview, SvgThumb } from "./AttachmentViewer";
 import { AssigneeMenu, PRIO_LABEL } from "./Board";
 import { CameraModal } from "./Camera";
 import { Breadcrumb, ParentMenu, Progress, TypeMenu, TypeTag } from "./Hierarchy";
 import { Avatar, Chev, Dropdown, ErrorPanel, Loading, MenuHead, MenuItem, Modal, timeAgo, useToast } from "./ui";
 
-const ACCEPT = "image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.md,.zip,.json";
+const ACCEPT = "image/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.md,.html,.htm,.svg,.zip,.json";
 type Upload = { id: string; name: string; pct: number };
 
 export function TicketDrawer({
@@ -342,11 +345,17 @@ export function TicketDrawer({
             />
             {links.length > 0 && (
               <div className="links">
-                {links.map((u) => (
-                  <a key={u} href={u} target="_blank" rel="noopener noreferrer">
-                    ↗ {prettyUrl(u)}
-                  </a>
-                ))}
+                {links.map((u) =>
+                  isDesignUrl(u) ? (
+                    <a key={u} href={u} target="_blank" rel="noopener noreferrer" className="design-link" title={u}>
+                      ◆ Open design ↗ <span className="dim">{prettyUrl(u)}</span>
+                    </a>
+                  ) : (
+                    <a key={u} href={u} target="_blank" rel="noopener noreferrer">
+                      ↗ {prettyUrl(u)}
+                    </a>
+                  ),
+                )}
               </div>
             )}
           </div>
@@ -414,10 +423,10 @@ export function TicketDrawer({
                   <button
                     className="file__thumb"
                     style={{ border: 0, borderBottom: "1px solid var(--ink)", padding: 0, width: "100%" }}
-                    onClick={() => (a.isImage ? setPreview(a) : window.open(a.url, "_blank", "noopener"))}
+                    onClick={() => (canPreview(a) ? setPreview(a) : window.open(a.url, "_blank", "noopener"))}
                     aria-label={`Open ${a.name}`}
                   >
-                    {a.isImage ? <img src={a.url} alt="" loading="lazy" /> : (a.name.split(".").pop() ?? "file").slice(0, 4)}
+                    <FileThumb a={a} />
                   </button>
                   <span className="file__meta">
                     <span className="file__name" title={a.name}>
@@ -467,11 +476,7 @@ export function TicketDrawer({
       </aside>
 
       {camera && <CameraModal onClose={() => setCamera(false)} onCapture={(f) => void send([f])} />}
-      {preview && (
-        <Modal title={preview.name} onClose={() => setPreview(null)} footer={<a className="btn btn--ink" href={preview.url} target="_blank" rel="noopener">Open original</a>}>
-          <img src={preview.url} alt={preview.name} style={{ width: "100%", border: "1.5px solid var(--ink)" }} />
-        </Modal>
-      )}
+      {preview && <AttachmentViewer a={preview} onClose={() => setPreview(null)} />}
       {confirmDel && (
         <Modal
           title="Delete ticket?"
@@ -589,6 +594,23 @@ function prettyUrl(u: string): string {
   }
 }
 
+const KIND_LABEL = { markdown: "md", html: "design", text: "text" } as const;
+
+/** Raster thumbnails from the signed URL, SVG fetched with the token, a label for the rest. */
+function FileThumb({ a }: { a: AttachmentDTO }) {
+  const kind = previewKind(a.name, a.mimeType);
+  if (kind === "image") return <img src={a.url} alt="" loading="lazy" />;
+  if (kind === "svg") return <SvgThumb a={a} />;
+  const ext = (a.name.split(".").pop() ?? "file").slice(0, 4);
+  return (
+    <span style={{ display: "grid", justifyItems: "center", gap: 2 }}>
+      {kind === "html" ? "◆ " : ""}
+      {kind && kind in KIND_LABEL ? KIND_LABEL[kind as keyof typeof KIND_LABEL] : ext}
+      {kind && <span className="dim" style={{ fontSize: 9, fontWeight: 400, textTransform: "none" }}>open in app</span>}
+    </span>
+  );
+}
+
 /** Comment text with clickable links and highlighted @mentions. */
 function RichText({ text }: { text: string }) {
   const parts: { url?: string; text: string }[] = [];
@@ -603,8 +625,8 @@ function RichText({ text }: { text: string }) {
     <>
       {parts.map((p, i) =>
         p.url ? (
-          <a key={i} href={p.url} target="_blank" rel="noopener noreferrer" className="link">
-            {prettyUrl(p.url)}
+          <a key={i} href={p.url} target="_blank" rel="noopener noreferrer" className={isDesignUrl(p.url) ? "link design-link" : "link"} title={p.url}>
+            {isDesignUrl(p.url) ? "◆ Open design ↗" : prettyUrl(p.url)}
           </a>
         ) : (
           <Mentions key={i} text={p.text} />
